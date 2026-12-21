@@ -4,7 +4,16 @@ import hmac
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Response, WebSocket, WebSocketDisconnect, status
+from fastapi import (
+    Depends,
+    FastAPI,
+    HTTPException,
+    Query,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import Integer, func, select
@@ -14,12 +23,25 @@ from .config import get_settings
 from .database import SessionLocal, engine, get_db
 from .models import Base, Chat, ChatMember, ChatType, Message, MessageReaction, User
 from .schemas import (
-    ChatCreateRequest, ChatResponse, LoginRequest, MessageCreateRequest,
-    MessageReactionRequest, MessageReactionSummary, MessageResponse,
-    ProfileUpdateRequest, PublicUserResponse, RegisterRequest, TokenResponse,
+    ChatCreateRequest,
+    ChatResponse,
+    LoginRequest,
+    MessageCreateRequest,
+    MessageReactionRequest,
+    MessageReactionSummary,
+    MessageResponse,
+    ProfileUpdateRequest,
+    PublicUserResponse,
+    RegisterRequest,
+    TokenResponse,
     UserResponse,
 )
-from .security import create_access_token, decode_access_token, hash_password, verify_password
+from .security import (
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_password,
+)
 
 settings = get_settings()
 bearer = HTTPBearer(auto_error=True)
@@ -35,7 +57,9 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="STARK API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origin_list,
+    allow_origins=[
+        "https://stark-h850qmfey-pankooy.vercel.app",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -66,9 +90,7 @@ async def call_ice_servers(
     current: User = Depends(get_bearer_user),
 ) -> dict[str, list[dict[str, object]]]:
     response.headers["Cache-Control"] = "no-store"
-    ice_servers: list[dict[str, str] | list[str]] = [
-        {"urls": settings.stun_url_list}
-    ]
+    ice_servers: list[dict[str, str] | list[str]] = [{"urls": settings.stun_url_list}]
     if settings.turn_url_list and settings.turn_shared_secret:
         expiry = int(time.time()) + 3600
         username = f"{expiry}:{current.id}"
@@ -79,11 +101,13 @@ async def call_ice_servers(
                 hashlib.sha1,
             ).digest()
         ).decode()
-        ice_servers.append({
-            "urls": settings.turn_url_list,
-            "username": username,
-            "credential": credential,
-        })
+        ice_servers.append(
+            {
+                "urls": settings.turn_url_list,
+                "username": username,
+                "credential": credential,
+            }
+        )
     return {"ice_servers": ice_servers}
 
 
@@ -96,7 +120,9 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
         )
     )
     if existing:
-        raise HTTPException(status_code=409, detail="Email or username is already in use")
+        raise HTTPException(
+            status_code=409, detail="Email or username is already in use"
+        )
 
     user = User(
         email=str(payload.email),
@@ -118,7 +144,9 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
 
 @app.post("/api/auth/login", response_model=TokenResponse)
 async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
-    user = await db.scalar(select(User).where(func.lower(User.email) == str(payload.email).lower()))
+    user = await db.scalar(
+        select(User).where(func.lower(User.email) == str(payload.email).lower())
+    )
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
     return TokenResponse(access_token=create_access_token(str(user.id)))
@@ -173,10 +201,12 @@ async def search_users(
 ):
     pattern = f"%{q.lower()}%"
     users = await db.scalars(
-        select(User).where(
+        select(User)
+        .where(
             (User.username.ilike(pattern) | User.display_name.ilike(pattern))
             & (User.id != current.id)
-        ).limit(20)
+        )
+        .limit(20)
     )
     return list(users)
 
@@ -188,7 +218,9 @@ async def start_direct_chat(
     current: User = Depends(get_bearer_user),
 ):
     if user_id == current.id:
-        raise HTTPException(status_code=400, detail="Use Saved Messages to chat with yourself")
+        raise HTTPException(
+            status_code=400, detail="Use Saved Messages to chat with yourself"
+        )
 
     peer = await db.get(User, user_id)
     if peer is None:
@@ -213,10 +245,12 @@ async def start_direct_chat(
         chat = Chat(title=peer.display_name, chat_type=ChatType.DIRECT)
         db.add(chat)
         await db.flush()
-        db.add_all([
-            ChatMember(chat_id=chat.id, user_id=current.id, role="member"),
-            ChatMember(chat_id=chat.id, user_id=peer.id, role="member"),
-        ])
+        db.add_all(
+            [
+                ChatMember(chat_id=chat.id, user_id=current.id, role="member"),
+                ChatMember(chat_id=chat.id, user_id=peer.id, role="member"),
+            ]
+        )
         await db.commit()
         await db.refresh(chat)
         existing = chat
@@ -274,21 +308,25 @@ async def list_chats(
                 .limit(1)
             )
             peer = await db.get(User, peer_member.user_id) if peer_member else None
-            results.append(ChatResponse(
-                id=chat.id,
-                title=peer.display_name if peer else chat.title,
-                chat_type=chat.chat_type.value,
-                avatar_url=peer.avatar_url if peer else chat.avatar_url,
-                peer_id=peer.id if peer else None,
-                peer_username=peer.username if peer else None,
-            ))
+            results.append(
+                ChatResponse(
+                    id=chat.id,
+                    title=peer.display_name if peer else chat.title,
+                    chat_type=chat.chat_type.value,
+                    avatar_url=peer.avatar_url if peer else chat.avatar_url,
+                    peer_id=peer.id if peer else None,
+                    peer_username=peer.username if peer else None,
+                )
+            )
         else:
-            results.append(ChatResponse(
-                id=chat.id,
-                title=chat.title,
-                chat_type=chat.chat_type.value,
-                avatar_url=chat.avatar_url,
-            ))
+            results.append(
+                ChatResponse(
+                    id=chat.id,
+                    title=chat.title,
+                    chat_type=chat.chat_type.value,
+                    avatar_url=chat.avatar_url,
+                )
+            )
     return results
 
 
@@ -299,7 +337,9 @@ async def list_messages(
     current: User = Depends(get_bearer_user),
 ):
     member = await db.scalar(
-        select(ChatMember).where(ChatMember.chat_id == chat_id, ChatMember.user_id == current.id)
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id, ChatMember.user_id == current.id
+        )
     )
     if member is None:
         raise HTTPException(status_code=403, detail="Not a member of this chat")
@@ -320,9 +360,7 @@ async def list_messages(
                     MessageReaction.message_id,
                     MessageReaction.emoji,
                     func.count(MessageReaction.id),
-                    func.max(
-                        func.cast(MessageReaction.user_id == current.id, Integer)
-                    ),
+                    func.max(func.cast(MessageReaction.user_id == current.id, Integer)),
                 )
                 .where(MessageReaction.message_id.in_(message_ids))
                 .group_by(MessageReaction.message_id, MessageReaction.emoji)
@@ -350,7 +388,9 @@ async def list_messages(
     return response
 
 
-@app.post("/api/chats/{chat_id}/messages", response_model=MessageResponse, status_code=201)
+@app.post(
+    "/api/chats/{chat_id}/messages", response_model=MessageResponse, status_code=201
+)
 async def send_message(
     chat_id: int,
     payload: MessageCreateRequest,
@@ -358,7 +398,9 @@ async def send_message(
     current: User = Depends(get_bearer_user),
 ):
     member = await db.scalar(
-        select(ChatMember).where(ChatMember.chat_id == chat_id, ChatMember.user_id == current.id)
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id, ChatMember.user_id == current.id
+        )
     )
     if member is None:
         raise HTTPException(status_code=403, detail="Not a member of this chat")
@@ -366,16 +408,23 @@ async def send_message(
     db.add(message)
     await db.commit()
     await db.refresh(message)
-    await realtime.broadcast(chat_id, {
-        "type": "message",
-        "message": {
-            "id": message.id, "chat_id": message.chat_id, "sender_id": message.sender_id,
-            "sender_name": current.display_name, "body": message.body,
-            "edited": message.edited, "deleted_for_all": message.deleted_for_all,
-            "created_at": message.created_at.isoformat(),
-            "reactions": [],
+    await realtime.broadcast(
+        chat_id,
+        {
+            "type": "message",
+            "message": {
+                "id": message.id,
+                "chat_id": message.chat_id,
+                "sender_id": message.sender_id,
+                "sender_name": current.display_name,
+                "body": message.body,
+                "edited": message.edited,
+                "deleted_for_all": message.deleted_for_all,
+                "created_at": message.created_at.isoformat(),
+                "reactions": [],
+            },
         },
-    })
+    )
     recipient_ids = await db.scalars(
         select(ChatMember.user_id).where(
             ChatMember.chat_id == chat_id,
@@ -383,17 +432,25 @@ async def send_message(
         )
     )
     for recipient_id in recipient_ids:
-        await call_connections.send_all(recipient_id, {
-            "type": "notification:message",
-            "chat_id": chat_id,
-            "sender_id": current.id,
-            "sender_name": current.display_name,
-            "body": message.body,
-        })
+        await call_connections.send_all(
+            recipient_id,
+            {
+                "type": "notification:message",
+                "chat_id": chat_id,
+                "sender_id": current.id,
+                "sender_name": current.display_name,
+                "body": message.body,
+            },
+        )
     return MessageResponse(
-        id=message.id, chat_id=message.chat_id, sender_id=message.sender_id,
-        sender_name=current.display_name, body=message.body, edited=message.edited,
-        deleted_for_all=message.deleted_for_all, created_at=message.created_at,
+        id=message.id,
+        chat_id=message.chat_id,
+        sender_id=message.sender_id,
+        sender_name=current.display_name,
+        body=message.body,
+        edited=message.edited,
+        deleted_for_all=message.deleted_for_all,
+        created_at=message.created_at,
     )
 
 
@@ -430,11 +487,13 @@ async def toggle_message_reaction(
         )
     )
     if reaction is None:
-        db.add(MessageReaction(
-            message_id=message_id,
-            user_id=current.id,
-            emoji=payload.emoji,
-        ))
+        db.add(
+            MessageReaction(
+                message_id=message_id,
+                user_id=current.id,
+                emoji=payload.emoji,
+            )
+        )
     else:
         await db.delete(reaction)
     await db.commit()
@@ -454,11 +513,14 @@ async def toggle_message_reaction(
         MessageReactionSummary(emoji=emoji, count=count, reacted=bool(reacted))
         for emoji, count, reacted in rows
     ]
-    await realtime.broadcast(chat_id, {
-        "type": "reaction",
-        "message_id": message_id,
-        "reactions": [item.model_dump() for item in summaries],
-    })
+    await realtime.broadcast(
+        chat_id,
+        {
+            "type": "reaction",
+            "message_id": message_id,
+            "reactions": [item.model_dump() for item in summaries],
+        },
+    )
     return summaries
 
 
@@ -498,16 +560,25 @@ class CallConnections:
         for route_key, participants in list(self.call_routes.items()):
             if participants.get(user_id) is not socket:
                 continue
-            peer_id = next((participant_id for participant_id in participants if participant_id != user_id), None)
+            peer_id = next(
+                (
+                    participant_id
+                    for participant_id in participants
+                    if participant_id != user_id
+                ),
+                None,
+            )
             peer_socket = participants.get(peer_id) if peer_id is not None else None
             if peer_socket is not None:
                 try:
-                    await peer_socket.send_json({
-                        "type": "call:end",
-                        "chat_id": route_key[0],
-                        "call_id": route_key[1],
-                        "from_user_id": user_id,
-                    })
+                    await peer_socket.send_json(
+                        {
+                            "type": "call:end",
+                            "chat_id": route_key[0],
+                            "call_id": route_key[1],
+                            "from_user_id": user_id,
+                        }
+                    )
                 except (RuntimeError, WebSocketDisconnect):
                     self.connections.get(peer_id, set()).discard(peer_socket)
             self.call_routes.pop(route_key, None)
@@ -564,23 +635,35 @@ call_connections = CallConnections()
 
 
 CALL_SIGNAL_TYPES = {
-    "call:invite", "call:accept", "call:reject", "call:busy", "call:offer",
-    "call:answer", "call:ice", "call:end",
+    "call:invite",
+    "call:accept",
+    "call:reject",
+    "call:busy",
+    "call:offer",
+    "call:answer",
+    "call:ice",
+    "call:end",
 }
 
 
-async def validate_direct_call_members(chat_id: int, sender_id: int, target_id: int) -> bool:
+async def validate_direct_call_members(
+    chat_id: int, sender_id: int, target_id: int
+) -> bool:
     async with SessionLocal() as db:
         chat = await db.get(Chat, chat_id)
         if chat is None or chat.chat_type != ChatType.DIRECT:
             return False
-        member_ids = set(await db.scalars(
-            select(ChatMember.user_id).where(ChatMember.chat_id == chat_id)
-        ))
+        member_ids = set(
+            await db.scalars(
+                select(ChatMember.user_id).where(ChatMember.chat_id == chat_id)
+            )
+        )
         return member_ids == {sender_id, target_id}
 
 
-def sanitize_call_signal(payload: dict, sender_id: int, sender_name: str) -> dict | None:
+def sanitize_call_signal(
+    payload: dict, sender_id: int, sender_name: str
+) -> dict | None:
     event_type = payload.get("type")
     if event_type not in CALL_SIGNAL_TYPES:
         return None
@@ -657,38 +740,56 @@ async def call_socket(websocket: WebSocket, token: str = Query(min_length=1)):
         while True:
             payload = await websocket.receive_json()
             if not isinstance(payload, dict):
-                await websocket.send_json({
-                    "type": "call:error",
-                    "message": "Некорректное событие звонка",
-                })
+                await websocket.send_json(
+                    {
+                        "type": "call:error",
+                        "message": "Некорректное событие звонка",
+                    }
+                )
                 continue
             signal = sanitize_call_signal(payload, user_id, user.display_name)
             target_id = payload.get("to_user_id")
-            if signal is None or not isinstance(target_id, int) or isinstance(target_id, bool):
-                await websocket.send_json({
-                    "type": "call:error",
-                    "message": "Некорректное событие звонка",
-                })
+            if (
+                signal is None
+                or not isinstance(target_id, int)
+                or isinstance(target_id, bool)
+            ):
+                await websocket.send_json(
+                    {
+                        "type": "call:error",
+                        "message": "Некорректное событие звонка",
+                    }
+                )
                 continue
-            if not await validate_direct_call_members(signal["chat_id"], user_id, target_id):
-                await websocket.send_json({
-                    "type": "call:error",
-                    "call_id": signal["call_id"],
-                    "message": "Звонки доступны только участникам личного чата",
-                })
+            if not await validate_direct_call_members(
+                signal["chat_id"], user_id, target_id
+            ):
+                await websocket.send_json(
+                    {
+                        "type": "call:error",
+                        "call_id": signal["call_id"],
+                        "message": "Звонки доступны только участникам личного чата",
+                    }
+                )
                 continue
-            forwarded = await call_connections.relay(user_id, target_id, websocket, signal)
+            forwarded = await call_connections.relay(
+                user_id, target_id, websocket, signal
+            )
             if not forwarded and signal["type"] == "call:invite":
-                await websocket.send_json({
-                    "type": "call:unavailable",
-                    "call_id": signal["call_id"],
-                })
+                await websocket.send_json(
+                    {
+                        "type": "call:unavailable",
+                        "call_id": signal["call_id"],
+                    }
+                )
             elif not forwarded:
-                await websocket.send_json({
-                    "type": "call:error",
-                    "call_id": signal["call_id"],
-                    "message": "Звонок завершён или соединение уже закрыто",
-                })
+                await websocket.send_json(
+                    {
+                        "type": "call:error",
+                        "call_id": signal["call_id"],
+                        "message": "Звонок завершён или соединение уже закрыто",
+                    }
+                )
     except WebSocketDisconnect:
         pass
     finally:
@@ -696,14 +797,18 @@ async def call_socket(websocket: WebSocket, token: str = Query(min_length=1)):
 
 
 @app.websocket("/api/ws/chats/{chat_id}")
-async def chat_socket(websocket: WebSocket, chat_id: int, token: str = Query(min_length=1)):
+async def chat_socket(
+    websocket: WebSocket, chat_id: int, token: str = Query(min_length=1)
+):
     user_id = decode_access_token(token)
     if user_id is None:
         await websocket.close(code=1008)
         return
     async with SessionLocal() as db:
         member = await db.scalar(
-            select(ChatMember).where(ChatMember.chat_id == chat_id, ChatMember.user_id == user_id)
+            select(ChatMember).where(
+                ChatMember.chat_id == chat_id, ChatMember.user_id == user_id
+            )
         )
     if member is None:
         await websocket.close(code=1008)
