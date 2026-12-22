@@ -40,6 +40,7 @@ async def test_accounts_can_start_and_use_direct_chat(isolated_db):
                 "http://localhost:3000",
                 "http://127.0.0.1:3000",
                 "http://172.19.0.1:3000",
+                "https://stark-rosy-omega.vercel.app",
             ):
                 preflight = await client.options(
                     "/api/auth/register",
