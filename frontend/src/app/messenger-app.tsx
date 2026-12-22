@@ -26,6 +26,14 @@ type Message = {
   body: string;
   created_at: string;
   reactions: MessageReaction[];
+  edited?: boolean;
+  deleted_for_all?: boolean;
+  pinned?: boolean;
+  reply_to_id?: number | null;
+  attachment_url?: string | null;
+  attachment_name?: string | null;
+  attachment_type?: string | null;
+  attachment_size?: number | null;
 };
 type MessageReaction = { emoji: string; count: number; reacted: boolean };
 type AppSettings = {
@@ -161,6 +169,10 @@ export default function MessengerApp() {
   const [mobileListOpen, setMobileListOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [editingMessageId, setEditingMessageId] = useState<number | null>(null);
+  const [messageSearch, setMessageSearch] = useState("");
+  const [messageSearchResults, setMessageSearchResults] = useState<Message[]>([]);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState("");
   const [profileSaved, setProfileSaved] = useState(false);
@@ -184,6 +196,7 @@ export default function MessengerApp() {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const settingsRef = useRef(appSettings);
   const notificationAvailable = hydrated
     && typeof window !== "undefined"
@@ -542,6 +555,14 @@ export default function MessengerApp() {
           setMessages(current => current.map(message => message.id === payload.message_id
             ? { ...message, reactions: payload.reactions as MessageReaction[] }
             : message));
+        } else if (payload.type === "message_edit") {
+          setMessages(current => current.map(message => message.id === payload.message.id
+            ? { ...message, ...(payload.message as Message) }
+            : message));
+        } else if (payload.type === "message_delete") {
+          setMessages(current => current.map(message => message.id === payload.message_id
+            ? { ...message, body: payload.body as string, deleted_for_all: true }
+            : message));
         }
       } catch {
         setPageError("Получено некорректное событие чата");
@@ -651,6 +672,29 @@ export default function MessengerApp() {
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft.trim() || !activeChat || !token || sending) return;
+    if (editingMessageId !== null) {
+      setSending(true);
+      try {
+        const response = await fetch(
+          `${API}/api/chats/${activeChat.id}/messages/${editingMessageId}`,
+          {
+            method: "PATCH",
+            headers: { ...authHeaders(), "Content-Type": "application/json" },
+            body: JSON.stringify({ body: draft.trim() }),
+          },
+        );
+        if (!response.ok) throw await responseError(response);
+        const message: Message = await response.json();
+        setMessages(current => current.map(item => item.id === message.id ? { ...item, ...message } : item));
+        setEditingMessageId(null);
+        setDraft("");
+      } catch (error) {
+        setPageError(error instanceof Error ? error.message : "Не удалось изменить сообщение");
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     setSending(true);
     try {
       const response = await fetch(`${API}/api/chats/${activeChat.id}/messages`, {
@@ -666,6 +710,62 @@ export default function MessengerApp() {
       setPageError(error instanceof Error ? error.message : "Не удалось отправить сообщение");
     } finally {
       setSending(false);
+    }
+  }
+
+  async function deleteMessage(messageId: number) {
+    if (!activeChat || !token) return;
+    try {
+      const response = await fetch(
+        `${API}/api/chats/${activeChat.id}/messages/${messageId}`,
+        { method: "DELETE", headers: authHeaders() },
+      );
+      if (!response.ok) throw await responseError(response);
+      setMessages(current => current.map(message => message.id === messageId
+        ? { ...message, body: "Сообщение удалено", deleted_for_all: true }
+        : message));
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Не удалось удалить сообщение");
+    }
+  }
+
+  async function uploadAttachment(file: File) {
+    if (!activeChat || !token || uploading) return;
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const response = await fetch(`${API}/api/chats/${activeChat.id}/attachments`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: form,
+      });
+      if (!response.ok) throw await responseError(response);
+      const message: Message = await response.json();
+      setMessages(current => upsertMessage(current, message));
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Не удалось загрузить файл");
+    } finally {
+      setUploading(false);
+      if (attachmentInputRef.current) attachmentInputRef.current.value = "";
+    }
+  }
+
+  async function searchMessageHistory(query: string) {
+    setMessageSearch(query);
+    if (!activeChat || !token || query.trim().length < 2) {
+      setMessageSearchResults([]);
+      return;
+    }
+    try {
+      const response = await fetch(
+        `${API}/api/chats/${activeChat.id}/search?q=${encodeURIComponent(query.trim())}`,
+        { headers: authHeaders() },
+      );
+      if (!response.ok) throw await responseError(response);
+      setMessageSearchResults(await response.json());
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Не удалось выполнить поиск");
     }
   }
 
@@ -1002,17 +1102,45 @@ export default function MessengerApp() {
               <button className="icon-button mobile-list-toggle" onClick={() => setMobileListOpen(true)} aria-label="Показать список чатов">☰</button>
               <div className="avatar">{activeChat.title[0]?.toUpperCase() || "S"}</div>
               <div className="conversation-title"><h2>{activeChat.title}</h2><p>{activeChat.chat_type === "direct" ? "Личный чат" : "Групповой чат"}</p></div>
+              <label className="message-search"><span>⌕</span><input value={messageSearch} onChange={event => void searchMessageHistory(event.target.value)} placeholder="Поиск" aria-label="Поиск в переписке" /></label>
               {activeChat.chat_type === "direct" && activeChat.peer_id && <div className="conversation-actions">
                 <button className="icon-button" onClick={() => void startCall("audio")} aria-label="Начать аудиозвонок" title="Аудиозвонок">☎</button>
                 <button className="icon-button" onClick={() => void startCall("video")} aria-label="Начать видеозвонок" title="Видеозвонок">▣</button>
               </div>}
             </header>
             <div className="messages" aria-live="polite">
+              {messageSearch.trim().length >= 2 && <div className="message-search-results">
+                <strong>Результаты поиска: {messageSearchResults.length}</strong>
+                {messageSearchResults.slice(0, 8).map(result => (
+                  <button key={result.id} onClick={() => {
+                    setMessageSearch("");
+                    setMessageSearchResults([]);
+                    document.querySelector(`[data-message-id="${result.id}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  }}>
+                    {result.body}
+                  </button>
+                ))}
+              </div>}
               {currentMessages.map(message => (
                 <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} key={message.id}
+                  data-message-id={message.id}
                   className={`message ${message.sender_id === me?.id ? "mine" : ""}`}>
-                  {message.body}
+                  {message.attachment_url && <a className="attachment-link" href={`${API}${message.attachment_url}`} target="_blank" rel="noreferrer">
+                    {message.attachment_type?.startsWith("image/")
+                      ? <img src={`${API}${message.attachment_url}`} alt={message.attachment_name || "Изображение"} />
+                      : message.attachment_type?.startsWith("video/")
+                        ? <video src={`${API}${message.attachment_url}`} controls />
+                        : message.attachment_type?.startsWith("audio/")
+                          ? <audio src={`${API}${message.attachment_url}`} controls />
+                          : `Скачать ${message.attachment_name || "файл"}`}
+                  </a>}
+                  <span>{message.body}</span>
+                  {message.edited && <small className="edited-label">изменено</small>}
                   <small>{new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>
+                  {message.sender_id === me?.id && !message.deleted_for_all && <div className="message-actions">
+                    <button onClick={() => { setEditingMessageId(message.id); setDraft(message.body); }} aria-label="Изменить сообщение">✎</button>
+                    <button onClick={() => void deleteMessage(message.id)} aria-label="Удалить сообщение">×</button>
+                  </div>}
                   <div className="message-reactions">
                     {message.reactions.map(reaction => <button key={reaction.emoji} className={`reaction-chip ${reaction.reacted ? "reacted" : ""}`} onClick={() => void toggleReaction(message, reaction.emoji)} aria-label={`${reaction.emoji}, ${reaction.count} реакций`}>{reaction.emoji} {reaction.count}</button>)}
                     <button className="reaction-add" onClick={() => setReactionMenuFor(reactionMenuFor === message.id ? null : message.id)} aria-label="Добавить реакцию">＋</button>
@@ -1023,8 +1151,14 @@ export default function MessengerApp() {
               {currentMessages.length === 0 && <div className="empty-chat">Начните разговор — отправьте первое сообщение.</div>}
             </div>
             <form className="composer" onSubmit={sendMessage}>
-              <textarea value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && appSettings.enterToSend) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="Сообщение" aria-label="Текст сообщения" maxLength={10000} rows={1} />
-              <button className="send" type="submit" disabled={!draft.trim() || sending} aria-label="Отправить сообщение">{sending ? "…" : "➤"}</button>
+              {editingMessageId !== null && <button className="composer-cancel" type="button" onClick={() => { setEditingMessageId(null); setDraft(""); }} aria-label="Отменить изменение">×</button>}
+              <input ref={attachmentInputRef} className="attachment-input" type="file" accept="image/*,video/*,audio/*,.pdf,.txt,.doc,.docx,.zip" onChange={event => {
+                const file = event.target.files?.[0];
+                if (file) void uploadAttachment(file);
+              }} aria-label="Выбрать файл" />
+              <button className="attach-button" type="button" onClick={() => attachmentInputRef.current?.click()} disabled={uploading} aria-label="Прикрепить файл">{uploading ? "…" : "＋"}</button>
+              <textarea value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && appSettings.enterToSend) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder={editingMessageId !== null ? "Изменить сообщение" : "Сообщение"} aria-label="Текст сообщения" maxLength={10000} rows={1} />
+              <button className="send" type="submit" disabled={!draft.trim() || sending} aria-label={editingMessageId !== null ? "Сохранить изменение" : "Отправить сообщение"}>{sending ? "…" : "➤"}</button>
             </form>
           </>
         ) : (

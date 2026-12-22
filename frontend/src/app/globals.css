@@ -154,6 +154,20 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .call-decline { border:0;background:#b6424b }
 .call-toast { z-index:40 }
 
+.message-search { height:38px; min-width:170px; max-width:220px; margin-left:auto; border:1px solid var(--line); background:rgba(255,255,255,.045); border-radius:11px; display:flex; align-items:center; gap:7px; padding:0 10px; color:var(--muted) }
+.message-search input { width:100%; border:0; outline:0; background:none; color:inherit }
+.message-search-results { align-self:stretch; display:flex; flex-direction:column; gap:5px; padding:10px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+.message-search-results button { border:0; border-radius:8px; background:var(--glass); color:inherit; text-align:left; padding:8px 10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.attachment-input { display:none }
+.attach-button,.composer-cancel { flex:none; width:36px; height:36px; border:0; border-radius:10px; background:var(--glass); color:inherit }
+.attachment-link { display:block; margin-bottom:7px; color:inherit }
+.attachment-link img,.attachment-link video { max-width:min(420px,100%); max-height:320px; border-radius:10px }
+.attachment-link audio { max-width:min(420px,100%) }
+.message-actions { position:absolute; right:7px; top:7px; display:none; gap:3px }
+.message:hover .message-actions { display:flex }
+.message-actions button { width:24px; height:24px; border:1px solid var(--line); border-radius:7px; background:rgba(10,14,20,.72); color:white }
+.edited-label { display:inline !important; margin:0 5px 0 0 !important }
+
 @media(max-width:1100px){.app-shell{grid-template-columns:72px 290px minmax(320px,1fr)}.details{display:none}}
 @media(max-width:760px){
   .app-shell{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr)}

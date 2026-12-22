@@ -50,6 +50,20 @@ class ChatCreateRequest(BaseModel):
     member_ids: list[int] = Field(default_factory=list)
 
 
+class ChatMemberUpdateRequest(BaseModel):
+    role: str = Field(pattern=r"^(member|admin|owner)$")
+
+
+class ChatMemberResponse(BaseModel):
+    id: int
+    user_id: int
+    username: str
+    display_name: str
+    role: str
+    pinned: bool = False
+    archived: bool = False
+
+
 class ChatResponse(BaseModel):
     id: int
     title: str
@@ -61,6 +75,18 @@ class ChatResponse(BaseModel):
 
 class MessageCreateRequest(BaseModel):
     body: str = Field(min_length=1, max_length=10000)
+    reply_to_id: int | None = None
+    forwarded_from_id: int | None = None
+
+
+class MessageUpdateRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=10000)
+
+
+class ChatStateUpdateRequest(BaseModel):
+    pinned: bool | None = None
+    archived: bool | None = None
+    draft: str | None = None
 
 
 class MessageReactionRequest(BaseModel):
@@ -81,5 +107,12 @@ class MessageResponse(BaseModel):
     body: str
     edited: bool
     deleted_for_all: bool
+    pinned: bool = False
+    reply_to_id: int | None = None
+    forwarded_from_id: int | None = None
+    attachment_url: str | None = None
+    attachment_name: str | None = None
+    attachment_type: str | None = None
+    attachment_size: int | None = None
     created_at: datetime
     reactions: list[MessageReactionSummary] = Field(default_factory=list)

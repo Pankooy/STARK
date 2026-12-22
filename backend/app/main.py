@@ -1,8 +1,11 @@
 import base64
 import hashlib
 import hmac
+import os
 import time
+import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import (
     Depends,
@@ -10,13 +13,16 @@ from fastapi import (
     HTTPException,
     Query,
     Response,
+    UploadFile,
+    File,
     WebSocket,
     WebSocketDisconnect,
     status,
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import Integer, func, select
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import Integer, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
@@ -25,11 +31,15 @@ from .models import Base, Chat, ChatMember, ChatType, Message, MessageReaction, 
 from .schemas import (
     ChatCreateRequest,
     ChatResponse,
+    ChatMemberResponse,
+    ChatMemberUpdateRequest,
+    ChatStateUpdateRequest,
     LoginRequest,
     MessageCreateRequest,
     MessageReactionRequest,
     MessageReactionSummary,
     MessageResponse,
+    MessageUpdateRequest,
     ProfileUpdateRequest,
     PublicUserResponse,
     RegisterRequest,
@@ -51,19 +61,43 @@ bearer = HTTPBearer(auto_error=True)
 async def lifespan(app: FastAPI):
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+        if "sqlite" in str(connection.engine.url):
+            for table, column, definition in (
+                ("chat_members", "pinned", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("chat_members", "archived", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("chat_members", "draft", "TEXT"),
+                ("messages", "pinned", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("messages", "reply_to_id", "INTEGER"),
+                ("messages", "forwarded_from_id", "INTEGER"),
+                ("messages", "attachment_url", "TEXT"),
+                ("messages", "attachment_name", "VARCHAR(255)"),
+                ("messages", "attachment_type", "VARCHAR(128)"),
+                ("messages", "attachment_size", "INTEGER"),
+            ):
+                result = await connection.execute(text(f"PRAGMA table_info({table})"))
+                names = {row[1] for row in result.fetchall()}
+                if column not in names:
+                    await connection.execute(
+                        text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                    )
     yield
 
 
 app = FastAPI(title="STARK API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
+    allow_origins=list(dict.fromkeys([
         "https://stark-h850qmfey-pankooy.vercel.app",
-    ],
+        *settings.cors_origin_list,
+    ])),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "./uploads")).resolve()
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
 
 async def get_bearer_user(
@@ -288,6 +322,136 @@ async def create_chat(
     )
 
 
+@app.get("/api/chats/{chat_id}/members", response_model=list[ChatMemberResponse])
+async def list_chat_members(
+    chat_id: int,
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_bearer_user),
+):
+    membership = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id,
+            ChatMember.user_id == current.id,
+        )
+    )
+    if membership is None:
+        raise HTTPException(status_code=403, detail="Not a member of this chat")
+    rows = await db.execute(
+        select(ChatMember, User)
+        .join(User, User.id == ChatMember.user_id)
+        .where(ChatMember.chat_id == chat_id)
+        .order_by(ChatMember.role.desc(), User.display_name.asc())
+    )
+    return [
+        ChatMemberResponse(
+            id=member.id,
+            user_id=user.id,
+            username=user.username,
+            display_name=user.display_name,
+            role=member.role,
+            pinned=member.pinned,
+            archived=member.archived,
+        )
+        for member, user in rows.all()
+    ]
+
+
+@app.post("/api/chats/{chat_id}/members/{user_id}", status_code=201)
+async def add_chat_member(
+    chat_id: int,
+    user_id: int,
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_bearer_user),
+):
+    membership = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id,
+            ChatMember.user_id == current.id,
+        )
+    )
+    if membership is None or membership.role not in {"admin", "owner"}:
+        raise HTTPException(status_code=403, detail="Only administrators can add members")
+    chat = await db.get(Chat, chat_id)
+    if chat is None or chat.chat_type != ChatType.GROUP:
+        raise HTTPException(status_code=404, detail="Group not found")
+    if await db.get(User, user_id) is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    existing = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id,
+            ChatMember.user_id == user_id,
+        )
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail="User is already a member")
+    db.add(ChatMember(chat_id=chat_id, user_id=user_id, role="member"))
+    await db.commit()
+    return {"added": True}
+
+
+@app.delete("/api/chats/{chat_id}/members/{user_id}", status_code=204)
+async def remove_chat_member(
+    chat_id: int,
+    user_id: int,
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_bearer_user),
+):
+    membership = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id,
+            ChatMember.user_id == current.id,
+        )
+    )
+    if membership is None or membership.role not in {"admin", "owner"}:
+        raise HTTPException(status_code=403, detail="Only administrators can remove members")
+    if user_id == current.id:
+        raise HTTPException(status_code=409, detail="Use the leave-chat action to remove yourself")
+    target = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id,
+            ChatMember.user_id == user_id,
+        )
+    )
+    if target is None:
+        raise HTTPException(status_code=404, detail="Member not found")
+    if target.role == "owner" and membership.role != "owner":
+        raise HTTPException(status_code=403, detail="Owner cannot be removed")
+    await db.delete(target)
+    await db.commit()
+    return Response(status_code=204)
+
+
+@app.patch("/api/chats/{chat_id}/members/{user_id}")
+async def update_chat_member_role(
+    chat_id: int,
+    user_id: int,
+    payload: ChatMemberUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_bearer_user),
+):
+    membership = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id,
+            ChatMember.user_id == current.id,
+        )
+    )
+    if membership is None or membership.role != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can change roles")
+    target = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id,
+            ChatMember.user_id == user_id,
+        )
+    )
+    if target is None:
+        raise HTTPException(status_code=404, detail="Member not found")
+    if payload.role == "owner" and target.user_id != current.id:
+        membership.role = "admin"
+    target.role = payload.role
+    await db.commit()
+    return {"role": target.role}
+
+
 @app.get("/api/chats", response_model=list[ChatResponse])
 async def list_chats(
     db: AsyncSession = Depends(get_db),
@@ -333,6 +497,8 @@ async def list_chats(
 @app.get("/api/chats/{chat_id}/messages", response_model=list[MessageResponse])
 async def list_messages(
     chat_id: int,
+    limit: int = Query(default=50, ge=1, le=100),
+    before_id: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     current: User = Depends(get_bearer_user),
 ):
@@ -343,13 +509,14 @@ async def list_messages(
     )
     if member is None:
         raise HTTPException(status_code=403, detail="Not a member of this chat")
-    rows = await db.execute(
+    query = (
         select(Message, User.display_name)
         .join(User, User.id == Message.sender_id)
         .where(Message.chat_id == chat_id)
-        .order_by(Message.created_at.desc())
-        .limit(100)
     )
+    if before_id is not None:
+        query = query.where(Message.id < before_id)
+    rows = await db.execute(query.order_by(Message.created_at.desc()).limit(limit))
     message_rows = rows.all()
     message_ids = [message.id for message, _ in message_rows]
     reaction_rows = []
@@ -404,7 +571,26 @@ async def send_message(
     )
     if member is None:
         raise HTTPException(status_code=403, detail="Not a member of this chat")
-    message = Message(chat_id=chat_id, sender_id=current.id, body=payload.body)
+    if payload.reply_to_id is not None:
+        replied = await db.scalar(
+            select(Message).where(
+                Message.id == payload.reply_to_id,
+                Message.chat_id == chat_id,
+            )
+        )
+        if replied is None:
+            raise HTTPException(status_code=404, detail="Reply message not found")
+    if payload.forwarded_from_id is not None:
+        forwarded = await db.get(Message, payload.forwarded_from_id)
+        if forwarded is None:
+            raise HTTPException(status_code=404, detail="Forwarded message not found")
+    message = Message(
+        chat_id=chat_id,
+        sender_id=current.id,
+        body=payload.body,
+        reply_to_id=payload.reply_to_id,
+        forwarded_from_id=payload.forwarded_from_id,
+    )
     db.add(message)
     await db.commit()
     await db.refresh(message)
@@ -522,6 +708,284 @@ async def toggle_message_reaction(
         },
     )
     return summaries
+
+
+@app.patch("/api/chats/{chat_id}/messages/{message_id}", response_model=MessageResponse)
+async def edit_message(
+    chat_id: int,
+    message_id: int,
+    payload: MessageUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_bearer_user),
+):
+    message = await db.scalar(
+        select(Message).where(Message.id == message_id, Message.chat_id == chat_id)
+    )
+    if message is None:
+        raise HTTPException(status_code=404, detail="Message not found")
+    if message.sender_id != current.id:
+        raise HTTPException(status_code=403, detail="Only the author can edit this message")
+    if message.deleted_for_all:
+        raise HTTPException(status_code=409, detail="Deleted messages cannot be edited")
+    message.body = payload.body
+    message.edited = True
+    await db.commit()
+    await db.refresh(message)
+    await realtime.broadcast(
+        chat_id,
+        {
+            "type": "message_edit",
+            "message": {
+                "id": message.id,
+                "chat_id": message.chat_id,
+                "sender_id": message.sender_id,
+                "sender_name": current.display_name,
+                "body": message.body,
+                "edited": True,
+                "deleted_for_all": False,
+                "created_at": message.created_at.isoformat(),
+                "reactions": [],
+            },
+        },
+    )
+    return MessageResponse(
+        id=message.id,
+        chat_id=message.chat_id,
+        sender_id=message.sender_id,
+        sender_name=current.display_name,
+        body=message.body,
+        edited=True,
+        deleted_for_all=False,
+        pinned=message.pinned,
+        reply_to_id=message.reply_to_id,
+        forwarded_from_id=message.forwarded_from_id,
+        created_at=message.created_at,
+    )
+
+
+@app.delete("/api/chats/{chat_id}/messages/{message_id}", status_code=204)
+async def delete_message(
+    chat_id: int,
+    message_id: int,
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_bearer_user),
+):
+    message = await db.scalar(
+        select(Message).where(Message.id == message_id, Message.chat_id == chat_id)
+    )
+    if message is None:
+        raise HTTPException(status_code=404, detail="Message not found")
+    if message.sender_id != current.id:
+        raise HTTPException(status_code=403, detail="Only the author can delete this message")
+    message.deleted_for_all = True
+    message.body = "Сообщение удалено"
+    await db.commit()
+    await realtime.broadcast(
+        chat_id,
+        {"type": "message_delete", "message_id": message.id, "body": message.body},
+    )
+    return Response(status_code=204)
+
+
+@app.post("/api/chats/{chat_id}/messages/{message_id}/pin")
+async def pin_message(
+    chat_id: int,
+    message_id: int,
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_bearer_user),
+):
+    member = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id,
+            ChatMember.user_id == current.id,
+        )
+    )
+    if member is None:
+        raise HTTPException(status_code=403, detail="Not a member of this chat")
+    if member.role not in {"admin", "owner"}:
+        raise HTTPException(status_code=403, detail="Only administrators can pin messages")
+    message = await db.scalar(
+        select(Message).where(Message.id == message_id, Message.chat_id == chat_id)
+    )
+    if message is None:
+        raise HTTPException(status_code=404, detail="Message not found")
+    message.pinned = not message.pinned
+    await db.commit()
+    await realtime.broadcast(
+        chat_id,
+        {"type": "message_pin", "message_id": message.id, "pinned": message.pinned},
+    )
+    return {"pinned": message.pinned}
+
+
+@app.get("/api/chats/search", response_model=list[ChatResponse])
+async def search_chats(
+    q: str = Query(min_length=1, max_length=64),
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_bearer_user),
+):
+    pattern = f"%{q.lower()}%"
+    chats = await db.scalars(
+        select(Chat)
+        .join(ChatMember, ChatMember.chat_id == Chat.id)
+        .where(ChatMember.user_id == current.id, func.lower(Chat.title).like(pattern))
+        .limit(50)
+    )
+    return [
+        ChatResponse(id=chat.id, title=chat.title, chat_type=chat.chat_type.value, avatar_url=chat.avatar_url)
+        for chat in chats
+    ]
+
+
+@app.get("/api/chats/{chat_id}/search", response_model=list[MessageResponse])
+async def search_messages(
+    chat_id: int,
+    q: str = Query(min_length=1, max_length=256),
+    limit: int = Query(default=50, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_bearer_user),
+):
+    member = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id,
+            ChatMember.user_id == current.id,
+        )
+    )
+    if member is None:
+        raise HTTPException(status_code=403, detail="Not a member of this chat")
+    rows = await db.execute(
+        select(Message, User.display_name)
+        .join(User, User.id == Message.sender_id)
+        .where(Message.chat_id == chat_id, Message.body.ilike(f"%{q}%"))
+        .order_by(Message.created_at.desc())
+        .limit(limit)
+    )
+    return [
+        MessageResponse(
+            id=message.id,
+            chat_id=message.chat_id,
+            sender_id=message.sender_id,
+            sender_name=sender_name,
+            body=message.body,
+            edited=message.edited,
+            deleted_for_all=message.deleted_for_all,
+            pinned=message.pinned,
+            reply_to_id=message.reply_to_id,
+            forwarded_from_id=message.forwarded_from_id,
+            attachment_url=message.attachment_url,
+            attachment_name=message.attachment_name,
+            attachment_type=message.attachment_type,
+            attachment_size=message.attachment_size,
+            created_at=message.created_at,
+        )
+        for message, sender_name in rows.all()
+    ]
+
+
+@app.post("/api/chats/{chat_id}/attachments", response_model=MessageResponse, status_code=201)
+async def upload_attachment(
+    chat_id: int,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_bearer_user),
+):
+    member = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id,
+            ChatMember.user_id == current.id,
+        )
+    )
+    if member is None:
+        raise HTTPException(status_code=403, detail="Not a member of this chat")
+    content_type = file.content_type or "application/octet-stream"
+    if content_type not in {
+        "image/jpeg", "image/png", "image/gif", "image/webp",
+        "video/mp4", "video/webm",
+        "audio/mpeg", "audio/mp4", "audio/webm", "audio/ogg",
+        "application/pdf", "text/plain",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/zip",
+    }:
+        raise HTTPException(status_code=415, detail="File type is not supported")
+    data = await file.read(25 * 1024 * 1024 + 1)
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File exceeds the 25 MB limit")
+    safe_name = Path(file.filename or "attachment").name
+    stored_name = f"{uuid.uuid4().hex}_{safe_name}"
+    (UPLOAD_DIR / stored_name).write_bytes(data)
+    url = f"/uploads/{stored_name}"
+    message = Message(
+        chat_id=chat_id,
+        sender_id=current.id,
+        body=f"📎 {safe_name}",
+        attachment_url=url,
+        attachment_name=safe_name,
+        attachment_type=content_type,
+        attachment_size=len(data),
+    )
+    db.add(message)
+    await db.commit()
+    await db.refresh(message)
+    await realtime.broadcast(
+        chat_id,
+        {
+            "type": "message",
+            "message": {
+                "id": message.id,
+                "chat_id": message.chat_id,
+                "sender_id": message.sender_id,
+                "sender_name": current.display_name,
+                "body": message.body,
+                "edited": False,
+                "deleted_for_all": False,
+                "pinned": False,
+                "attachment_url": url,
+                "attachment_name": safe_name,
+                "attachment_type": content_type,
+                "attachment_size": len(data),
+                "created_at": message.created_at.isoformat(),
+                "reactions": [],
+            },
+        },
+    )
+    return MessageResponse(
+        id=message.id,
+        chat_id=message.chat_id,
+        sender_id=message.sender_id,
+        sender_name=current.display_name,
+        body=message.body,
+        edited=False,
+        deleted_for_all=False,
+        pinned=False,
+        attachment_url=url,
+        attachment_name=safe_name,
+        attachment_type=content_type,
+        attachment_size=len(data),
+        created_at=message.created_at,
+    )
+
+
+@app.patch("/api/chats/{chat_id}/state")
+async def update_chat_state(
+    chat_id: int,
+    payload: ChatStateUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_bearer_user),
+):
+    member = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id,
+            ChatMember.user_id == current.id,
+        )
+    )
+    if member is None:
+        raise HTTPException(status_code=403, detail="Not a member of this chat")
+    updates = payload.model_dump(exclude_unset=True)
+    for field, value in updates.items():
+        setattr(member, field, value)
+    await db.commit()
+    return {"pinned": member.pinned, "archived": member.archived, "draft": member.draft}
 
 
 class Realtime:

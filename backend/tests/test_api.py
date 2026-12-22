@@ -333,3 +333,74 @@ def test_call_ice_endpoint_does_not_expose_turn_shared_secret(isolated_db, monke
         assert ice_servers[1]["urls"] == ["turn:relay.example.test:3478"]
         assert ice_servers[1]["username"].split(":")[1].isdigit()
         assert "test-shared-secret" not in ice_response.text
+
+
+def test_message_edit_delete_search_attachment_and_chat_state(isolated_db):
+    with TestClient(main.app) as client:
+        suffix = uuid4().hex[:12]
+
+        def register(username: str):
+            response = client.post("/api/auth/register", json={
+                "email": f"{username}@example.com",
+                "password": "secure-test-password",
+                "username": username,
+                "display_name": username.title(),
+            })
+            assert response.status_code == 201
+            return response.json()["access_token"]
+
+        alice_token = register(f"editalice_{suffix}")
+        bob_token = register(f"editbob_{suffix}")
+        headers = {"Authorization": f"Bearer {alice_token}"}
+        bob_headers = {"Authorization": f"Bearer {bob_token}"}
+        bob = client.get("/api/me", headers=bob_headers).json()
+        chat = client.post(
+            f"/api/chats/direct/{bob['id']}",
+            headers=headers,
+        ).json()
+
+        message = client.post(
+            f"/api/chats/{chat['id']}/messages",
+            headers=headers,
+            json={"body": "Original searchable text"},
+        ).json()
+        edited = client.patch(
+            f"/api/chats/{chat['id']}/messages/{message['id']}",
+            headers=headers,
+            json={"body": "Edited searchable text"},
+        )
+        assert edited.status_code == 200
+        assert edited.json()["edited"] is True
+
+        search = client.get(
+            f"/api/chats/{chat['id']}/search?q=edited",
+            headers=bob_headers,
+        )
+        assert search.status_code == 200
+        assert search.json()[0]["body"] == "Edited searchable text"
+
+        deleted = client.delete(
+            f"/api/chats/{chat['id']}/messages/{message['id']}",
+            headers=headers,
+        )
+        assert deleted.status_code == 204
+
+        upload = client.post(
+            f"/api/chats/{chat['id']}/attachments",
+            headers=headers,
+            files={"file": ("note.txt", b"hello attachment", "text/plain")},
+        )
+        assert upload.status_code == 201
+        assert upload.json()["attachment_name"] == "note.txt"
+
+        state = client.patch(
+            f"/api/chats/{chat['id']}/state",
+            headers=headers,
+            json={"pinned": True, "draft": "saved draft"},
+        )
+        assert state.status_code == 200
+        assert state.json() == {
+            "pinned": True,
+            "archived": False,
+            "draft": "saved draft",
+        }
