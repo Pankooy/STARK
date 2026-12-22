@@ -485,14 +485,14 @@ async def list_chats(
     db: AsyncSession = Depends(get_db),
     current: User = Depends(get_bearer_user),
 ):
-    chats = await db.scalars(
-        select(Chat)
+    chats = await db.execute(
+        select(Chat, ChatMember.pinned, ChatMember.archived, ChatMember.draft)
         .join(ChatMember, ChatMember.chat_id == Chat.id)
         .where(ChatMember.user_id == current.id)
-        .order_by(Chat.created_at.desc())
+        .order_by(ChatMember.pinned.desc(), Chat.created_at.desc())
     )
     results = []
-    for chat in chats:
+    for chat, pinned, archived, draft in chats.all():
         if chat.chat_type == ChatType.DIRECT:
             peer_member = await db.scalar(
                 select(ChatMember)
@@ -508,6 +508,9 @@ async def list_chats(
                     avatar_url=peer.avatar_url if peer else chat.avatar_url,
                     peer_id=peer.id if peer else None,
                     peer_username=peer.username if peer else None,
+                    pinned=pinned,
+                    archived=archived,
+                    draft=draft,
                 )
             )
         else:
@@ -517,6 +520,9 @@ async def list_chats(
                     title=chat.title,
                     chat_type=chat.chat_type.value,
                     avatar_url=chat.avatar_url,
+                    pinned=pinned,
+                    archived=archived,
+                    draft=draft,
                 )
             )
     return results
@@ -575,6 +581,13 @@ async def list_messages(
             body=message.body,
             edited=message.edited,
             deleted_for_all=message.deleted_for_all,
+            pinned=message.pinned,
+            reply_to_id=message.reply_to_id,
+            forwarded_from_id=message.forwarded_from_id,
+            attachment_url=message.attachment_url,
+            attachment_name=message.attachment_name,
+            attachment_type=message.attachment_type,
+            attachment_size=message.attachment_size,
             created_at=message.created_at,
             reactions=reactions_by_message.get(message.id, []),
         )
@@ -634,6 +647,13 @@ async def send_message(
                 "body": message.body,
                 "edited": message.edited,
                 "deleted_for_all": message.deleted_for_all,
+                "pinned": message.pinned,
+                "reply_to_id": message.reply_to_id,
+                "forwarded_from_id": message.forwarded_from_id,
+                "attachment_url": message.attachment_url,
+                "attachment_name": message.attachment_name,
+                "attachment_type": message.attachment_type,
+                "attachment_size": message.attachment_size,
                 "created_at": message.created_at.isoformat(),
                 "reactions": [],
             },
@@ -664,6 +684,13 @@ async def send_message(
         body=message.body,
         edited=message.edited,
         deleted_for_all=message.deleted_for_all,
+        pinned=message.pinned,
+        reply_to_id=message.reply_to_id,
+        forwarded_from_id=message.forwarded_from_id,
+        attachment_url=message.attachment_url,
+        attachment_name=message.attachment_name,
+        attachment_type=message.attachment_type,
+        attachment_size=message.attachment_size,
         created_at=message.created_at,
     )
 

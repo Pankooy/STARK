@@ -17,7 +17,23 @@ type User = {
   status?: string;
   avatar_url?: string | null;
 };
-type Chat = { id: number; title: string; chat_type: string; peer_id?: number | null; peer_username?: string | null };
+type Chat = {
+  id: number;
+  title: string;
+  chat_type: string;
+  peer_id?: number | null;
+  peer_username?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  draft?: string | null;
+};
+type ChatMember = {
+  id: number;
+  user_id: number;
+  username: string;
+  display_name: string;
+  role: string;
+};
 type Message = {
   id: number;
   chat_id: number;
@@ -163,10 +179,24 @@ export default function MessengerApp() {
   const [reactionMenuFor, setReactionMenuFor] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
   const [chatFilter, setChatFilter] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const [groupCreatorOpen, setGroupCreatorOpen] = useState(false);
+  const [groupTitle, setGroupTitle] = useState("");
+  const [groupSearch, setGroupSearch] = useState("");
+  const [groupSearchResults, setGroupSearchResults] = useState<User[]>([]);
+  const [groupMembersToAdd, setGroupMembersToAdd] = useState<User[]>([]);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [groupError, setGroupError] = useState("");
+  const [chatMembers, setChatMembers] = useState<ChatMember[]>([]);
+  const [memberSearch, setMemberSearch] = useState("");
+  const [memberSearchResults, setMemberSearchResults] = useState<User[]>([]);
+  const [memberError, setMemberError] = useState("");
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [contactQuery, setContactQuery] = useState("");
   const [users, setUsers] = useState<User[]>([]);
   const [usersQuery, setUsersQuery] = useState("");
   const [mobileListOpen, setMobileListOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -188,6 +218,7 @@ export default function MessengerApp() {
   const socketRef = useRef<WebSocket | null>(null);
   const callSocketRef = useRef<WebSocket | null>(null);
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
+  const activeChatRef = useRef<Chat | null>(null);
   const activeCallRef = useRef<ActiveCall | null>(null);
   const callPhaseRef = useRef(callPhase);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
@@ -197,6 +228,7 @@ export default function MessengerApp() {
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
+  const groupDialogRef = useRef<HTMLElement | null>(null);
   const settingsRef = useRef(appSettings);
   const notificationAvailable = hydrated
     && typeof window !== "undefined"
@@ -206,6 +238,20 @@ export default function MessengerApp() {
   const authHeaders = useCallback(() => ({
     Authorization: `Bearer ${token}`,
   }), [token]);
+
+  const selectChat = useCallback((chat: Chat | null) => {
+    activeChatRef.current = chat;
+    setActiveChat(chat);
+    setDraft(chat
+      ? chat.draft ?? localStorage.getItem(`stark_draft_${chat.id}`) ?? ""
+      : "");
+    setReplyTo(null);
+    setEditingMessageId(null);
+    setChatMembers([]);
+    setMemberSearchResults([]);
+    setMemberSearch("");
+    setMemberError("");
+  }, []);
 
   const updateSettings = useCallback((updates: Partial<AppSettings>) => {
     const next = { ...getSettingsSnapshot(), ...updates };
@@ -223,6 +269,26 @@ export default function MessengerApp() {
     settingsRef.current = appSettings;
     callPhaseRef.current = callPhase;
   }, [appSettings, callPhase]);
+
+  useEffect(() => {
+    const chatId = activeChat?.id;
+    if (!chatId || !token || editingMessageId !== null) return;
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(`${API}/api/chats/${chatId}/state`, {
+          method: "PATCH",
+          headers: { ...authHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({ draft }),
+        });
+        if (!response.ok) throw await responseError(response);
+        localStorage.setItem(`stark_draft_${chatId}`, draft);
+        setChats(current => current.map(chat => chat.id === chatId ? { ...chat, draft } : chat));
+      } catch (error) {
+        setPageError(error instanceof Error ? error.message : "Не удалось сохранить черновик");
+      }
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [activeChat?.id, authHeaders, draft, editingMessageId, token]);
 
   const sendCallSignal = useCallback((payload: Record<string, unknown>) => {
     const socket = callSocketRef.current;
@@ -424,18 +490,26 @@ export default function MessengerApp() {
     }
     const items: Chat[] = await response.json();
     setChats(items);
-    setActiveChat(current => {
-      if (!current) return items[0] || null;
-      const updated = items.find(chat => chat.id === current.id);
-      if (!updated) return items[0] || null;
-      if (
-        updated.title === current.title
-        && updated.chat_type === current.chat_type
-        && updated.peer_username === current.peer_username
-      ) return current;
-      return updated;
-    });
-  }, [authHeaders, token]);
+    const current = activeChatRef.current;
+    if (!current) {
+      selectChat(items[0] || null);
+      return;
+    }
+    const updated = items.find(chat => chat.id === current.id);
+    if (!updated) {
+      selectChat(items[0] || null);
+    } else if (
+      updated.title !== current.title
+      || updated.chat_type !== current.chat_type
+      || updated.peer_username !== current.peer_username
+      || updated.pinned !== current.pinned
+      || updated.archived !== current.archived
+      || updated.draft !== current.draft
+    ) {
+      activeChatRef.current = updated;
+      setActiveChat(updated);
+    }
+  }, [authHeaders, selectChat, token]);
 
   useEffect(() => {
     if (!token) return;
@@ -563,6 +637,10 @@ export default function MessengerApp() {
           setMessages(current => current.map(message => message.id === payload.message_id
             ? { ...message, body: payload.body as string, deleted_for_all: true }
             : message));
+        } else if (payload.type === "message_pin") {
+          setMessages(current => current.map(message => message.id === payload.message_id
+            ? { ...message, pinned: Boolean(payload.pinned) }
+            : message));
         }
       } catch {
         setPageError("Получено некорректное событие чата");
@@ -610,6 +688,109 @@ export default function MessengerApp() {
     };
   }, [authHeaders, contactQuery, pathname, token]);
 
+  useEffect(() => {
+    if (!token || !groupCreatorOpen || groupSearch.trim().length < 2) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(
+          `${API}/api/users/search?q=${encodeURIComponent(groupSearch.trim())}`,
+          { headers: authHeaders(), signal: controller.signal },
+        );
+        if (!response.ok) throw await responseError(response);
+        setGroupSearchResults(await response.json());
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setGroupError(error instanceof Error ? error.message : "Не удалось найти участников");
+        }
+      }
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [authHeaders, groupCreatorOpen, groupSearch, token]);
+
+  useEffect(() => {
+    if (!token || !activeChat || activeChat.chat_type !== "group") {
+      return;
+    }
+    const controller = new AbortController();
+    fetch(`${API}/api/chats/${activeChat.id}/members`, {
+      headers: authHeaders(),
+      signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok) throw await responseError(response);
+      return response.json() as Promise<ChatMember[]>;
+    }).then(setChatMembers).catch(error => {
+      if (!controller.signal.aborted) {
+        setMemberError(error instanceof Error ? error.message : "Не удалось загрузить участников");
+      }
+    });
+    return () => controller.abort();
+  }, [activeChat, authHeaders, token]);
+
+  useEffect(() => {
+    if (!token || activeChat?.chat_type !== "group" || memberSearch.trim().length < 2) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(
+          `${API}/api/users/search?q=${encodeURIComponent(memberSearch.trim())}`,
+          { headers: authHeaders(), signal: controller.signal },
+        );
+        if (!response.ok) throw await responseError(response);
+        const candidates: User[] = await response.json();
+        setMemberSearchResults(candidates.filter(candidate =>
+          !chatMembers.some(member => member.user_id === candidate.id),
+        ));
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setMemberError(error instanceof Error ? error.message : "Не удалось найти пользователя");
+        }
+      }
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeChat?.chat_type, authHeaders, chatMembers, memberSearch, token]);
+
+  useEffect(() => {
+    if (!groupCreatorOpen) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = groupDialogRef.current;
+    const focusable = dialog?.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    focusable?.[0]?.focus();
+    const handleDialogKeys = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setGroupCreatorOpen(false);
+        return;
+      }
+      if (event.key !== "Tab" || !focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    dialog?.addEventListener("keydown", handleDialogKeys);
+    return () => {
+      dialog?.removeEventListener("keydown", handleDialogKeys);
+      previousFocus?.focus();
+    };
+  }, [groupCreatorOpen]);
+
   async function submitAuth(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError("");
@@ -645,7 +826,7 @@ export default function MessengerApp() {
     setStoredToken(null);
     setMe(null);
     setChats([]);
-    setActiveChat(null);
+    selectChat(null);
     setMessages([]);
     router.push("/");
   }
@@ -661,11 +842,116 @@ export default function MessengerApp() {
       if (!response.ok) throw await responseError(response);
       const chat: Chat = await response.json();
       setChats(current => current.some(item => item.id === chat.id) ? current : [chat, ...current]);
-      setActiveChat(chat);
+      selectChat(chat);
       setContactQuery("");
       router.push("/");
     } catch (error) {
       setPageError(error instanceof Error ? error.message : "Не удалось открыть диалог");
+    }
+  }
+
+  async function createGroup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token || creatingGroup || !groupTitle.trim() || !groupMembersToAdd.length) return;
+    setCreatingGroup(true);
+    setGroupError("");
+    try {
+      const response = await fetch(`${API}/api/chats`, {
+        method: "POST",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: groupTitle.trim(),
+          member_ids: groupMembersToAdd.map(user => user.id),
+        }),
+      });
+      if (!response.ok) throw await responseError(response);
+      const chat: Chat = await response.json();
+      setChats(current => [chat, ...current.filter(item => item.id !== chat.id)]);
+      selectChat(chat);
+      setGroupCreatorOpen(false);
+      setGroupTitle("");
+      setGroupSearch("");
+      setGroupMembersToAdd([]);
+      setMobileListOpen(false);
+    } catch (error) {
+      setGroupError(error instanceof Error ? error.message : "Не удалось создать группу");
+    } finally {
+      setCreatingGroup(false);
+    }
+  }
+
+  async function updateChatState(updates: { pinned?: boolean; archived?: boolean }) {
+    if (!activeChat || !token) return;
+    try {
+      const response = await fetch(`${API}/api/chats/${activeChat.id}/state`, {
+        method: "PATCH",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify(updates),
+      });
+      if (!response.ok) throw await responseError(response);
+      const state = await response.json() as { pinned: boolean; archived: boolean };
+      const updated = { ...activeChat, ...state };
+      activeChatRef.current = updated;
+      setActiveChat(updated);
+      setChats(current => current.map(chat => chat.id === updated.id ? updated : chat));
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Не удалось изменить настройки чата");
+    }
+  }
+
+  async function addGroupMember(user: User) {
+    if (!activeChat || !token) return;
+    setMemberError("");
+    try {
+      const response = await fetch(`${API}/api/chats/${activeChat.id}/members/${user.id}`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      if (!response.ok) throw await responseError(response);
+      setChatMembers(current => [...current, {
+        id: user.id,
+        user_id: user.id,
+        username: user.username,
+        display_name: user.display_name,
+        role: "member",
+      }]);
+      setMemberSearch("");
+      setMemberSearchResults([]);
+    } catch (error) {
+      setMemberError(error instanceof Error ? error.message : "Не удалось добавить участника");
+    }
+  }
+
+  async function removeGroupMember(userId: number) {
+    if (!activeChat || !token) return;
+    setMemberError("");
+    try {
+      const response = await fetch(`${API}/api/chats/${activeChat.id}/members/${userId}`, {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      if (!response.ok) throw await responseError(response);
+      setChatMembers(current => current.filter(member => member.user_id !== userId));
+    } catch (error) {
+      setMemberError(error instanceof Error ? error.message : "Не удалось удалить участника");
+    }
+  }
+
+  async function updateGroupMemberRole(userId: number, role: string) {
+    if (!activeChat || !token) return;
+    setMemberError("");
+    try {
+      const response = await fetch(`${API}/api/chats/${activeChat.id}/members/${userId}`, {
+        method: "PATCH",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ role }),
+      });
+      if (!response.ok) throw await responseError(response);
+      setChatMembers(current => current.map(member => member.user_id === userId
+        ? { ...member, role }
+        : member));
+    } catch (error) {
+      setMemberError(error instanceof Error ? error.message : "Не удалось изменить роль");
     }
   }
 
@@ -688,6 +974,7 @@ export default function MessengerApp() {
         setMessages(current => current.map(item => item.id === message.id ? { ...item, ...message } : item));
         setEditingMessageId(null);
         setDraft("");
+        localStorage.removeItem(`stark_draft_${activeChat.id}`);
       } catch (error) {
         setPageError(error instanceof Error ? error.message : "Не удалось изменить сообщение");
       } finally {
@@ -700,12 +987,17 @@ export default function MessengerApp() {
       const response = await fetch(`${API}/api/chats/${activeChat.id}/messages`, {
         method: "POST",
         headers: { ...authHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({ body: draft.trim() }),
+        body: JSON.stringify({
+          body: draft.trim(),
+          reply_to_id: replyTo?.id,
+        }),
       });
       if (!response.ok) throw await responseError(response);
       const message: Message = await response.json();
       setMessages(current => upsertMessage(current, message));
       setDraft("");
+      localStorage.removeItem(`stark_draft_${activeChat.id}`);
+      setReplyTo(null);
     } catch (error) {
       setPageError(error instanceof Error ? error.message : "Не удалось отправить сообщение");
     } finally {
@@ -726,6 +1018,23 @@ export default function MessengerApp() {
         : message));
     } catch (error) {
       setPageError(error instanceof Error ? error.message : "Не удалось удалить сообщение");
+    }
+  }
+
+  async function toggleMessagePin(message: Message) {
+    if (!activeChat || !token) return;
+    try {
+      const response = await fetch(
+        `${API}/api/chats/${activeChat.id}/messages/${message.id}/pin`,
+        { method: "POST", headers: authHeaders() },
+      );
+      if (!response.ok) throw await responseError(response);
+      const result = await response.json() as { pinned: boolean };
+      setMessages(current => current.map(item => item.id === message.id
+        ? { ...item, pinned: result.pinned }
+        : item));
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Не удалось закрепить сообщение");
     }
   }
 
@@ -1012,52 +1321,76 @@ export default function MessengerApp() {
   const isSettings = pathname === "/settings";
   const isProfile = pathname === "/profile";
   const isMobileListOpen = isContacts || mobileListOpen;
-  const visibleChats = chats.filter(chat => chat.title.toLowerCase().includes(chatFilter.toLowerCase()));
+  const visibleChats = chats
+    .filter(chat => Boolean(chat.archived) === showArchived)
+    .filter(chat => chat.title.toLowerCase().includes(chatFilter.toLowerCase()))
+    .sort((first, second) => Number(Boolean(second.pinned)) - Number(Boolean(first.pinned)));
   const visibleUsers = usersQuery === contactQuery.trim() ? users : [];
   const currentMessages = activeChat ? messages.filter(message => message.chat_id === activeChat.id) : [];
+  const currentGroupRole = chatMembers.find(member => member.user_id === me?.id)?.role;
+  const canManageGroup = currentGroupRole === "admin" || currentGroupRole === "owner";
 
   return (
     <>
-    <main className={`app-shell ${isMobileListOpen ? "mobile-list-open" : ""}`}>
+    <main className={`app-shell ${isMobileListOpen ? "mobile-list-open" : ""} ${detailsOpen ? "details-open" : ""}`}>
       <aside className="rail">
-        <Link className="brand" href="/" aria-label="STARK — чаты">S</Link>
+        <Link className="brand" href="/" aria-label="STARK — чаты"><span>S</span><span className="brand-name">STARK</span></Link>
         <nav className="rail-nav" aria-label="Основная навигация">
-          <Link className={`icon-button ${!isContacts && !isSettings && !isProfile ? "active" : ""}`} href="/" aria-label="Чаты" title="Чаты">▰</Link>
-          <Link className={`icon-button ${isContacts ? "active" : ""}`} href="/contacts" aria-label="Контакты" title="Контакты">◉</Link>
-          <Link className={`icon-button ${isSettings ? "active" : ""}`} href="/settings" aria-label="Настройки" title="Настройки">⚙</Link>
+            <Link className={`nav-item ${!isContacts && !isSettings && !isProfile ? "active" : ""}`} href="/" aria-current={!isContacts && !isSettings && !isProfile ? "page" : undefined}><span aria-hidden="true">▰</span><span>Чаты</span></Link>
+            <Link className={`nav-item ${isContacts ? "active" : ""}`} href="/contacts" aria-current={isContacts ? "page" : undefined}><span aria-hidden="true">◉</span><span>Контакты</span></Link>
+            <Link className={`nav-item ${isSettings ? "active" : ""}`} href="/settings" aria-current={isSettings ? "page" : undefined}><span aria-hidden="true">⚙</span><span>Настройки</span></Link>
         </nav>
-        <Link className="rail-profile" href="/profile" title="Профиль">{me?.display_name?.[0] || "U"}</Link>
+        <Link className="rail-profile" href="/profile" title={`Профиль ${me?.display_name || ""}`}>
+          <span className="avatar">{me?.display_name?.[0]?.toUpperCase() || "U"}</span>
+          <span className="profile-link-label">Профиль</span>
+        </Link>
       </aside>
 
       <aside className="chat-list">
         <div className="panel-head">
-          <h1>{isContacts ? "Контакты" : "Чаты"}</h1>
-          {!isContacts && <Link className="icon-button" href="/contacts" aria-label="Найти собеседника" title="Найти собеседника">＋</Link>}
-          <button className="icon-button mobile-list-close" onClick={() => { setMobileListOpen(false); if (isContacts) router.push("/"); }} aria-label="Закрыть список">×</button>
+          <div><p className="eyebrow">STARK MESSENGER</p><h1>{isContacts ? "Контакты" : showArchived ? "Архив" : "Чаты"}</h1></div>
+          <button className="mobile-list-close button-secondary" onClick={() => { setMobileListOpen(false); if (isContacts) router.push("/"); }}>Закрыть список</button>
         </div>
         {isContacts ? (
           <>
-            <label className="search"><span>⌕</span><input value={contactQuery} onChange={event => setContactQuery(event.target.value)} placeholder="Имя или username" aria-label="Поиск пользователей" /></label>
+            <label className="search"><span aria-hidden="true">⌕</span><input type="search" value={contactQuery} onChange={event => setContactQuery(event.target.value)} placeholder="Имя или username" aria-label="Поиск пользователей" /></label>
             <div className="list-hint">{contactQuery.trim().length < 2 ? "Введите минимум 2 символа" : searching ? "Ищем пользователей…" : `${users.length} найдено`}</div>
             {visibleUsers.map(user => (
               <button className="chat-row" key={user.id} onClick={() => void startChat(user)}>
                 <div className="avatar">{user.display_name[0]?.toUpperCase() || "?"}</div>
                 <div className="chat-meta"><strong>{user.display_name}</strong><span>@{user.username}</span></div>
-                <span className="start-chat-icon">↗</span>
+                <span className="start-chat-label">Написать</span>
               </button>
             ))}
             {contactQuery.trim().length >= 2 && !searching && visibleUsers.length === 0 && <p className="list-hint">Ничего не найдено</p>}
           </>
         ) : (
           <>
-            <label className="search"><span>⌕</span><input value={chatFilter} onChange={event => setChatFilter(event.target.value)} placeholder="Поиск по чатам" aria-label="Поиск по чатам" /></label>
+            <div className="chat-list-actions">
+              <Link className="button-secondary" href="/contacts">Найти человека</Link>
+              <button className="button-primary" onClick={() => {
+                setGroupError("");
+                setGroupTitle("");
+                setGroupSearch("");
+                setGroupSearchResults([]);
+                setGroupMembersToAdd([]);
+                setGroupCreatorOpen(true);
+              }}>Создать группу</button>
+            </div>
+            <button className={`archive-toggle ${showArchived ? "selected" : ""}`} onClick={() => setShowArchived(value => !value)}>
+              {showArchived ? "Показать все чаты" : "Архивные чаты"}
+              <span>{chats.filter(chat => chat.archived).length}</span>
+            </button>
+            <label className="search"><span aria-hidden="true">Поиск</span><input type="search" value={chatFilter} onChange={event => setChatFilter(event.target.value)} placeholder="Название чата" aria-label="Поиск по чатам" /></label>
             <AnimatePresence>
               {visibleChats.map(chat => (
                 <motion.button layout initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} key={chat.id}
                   className={`chat-row ${activeChat?.id === chat.id ? "active" : ""}`}
-                  onClick={() => { setActiveChat(chat); setMobileListOpen(false); }}>
+                  aria-pressed={activeChat?.id === chat.id}
+                  onClick={() => { selectChat(chat); setMobileListOpen(false); setDetailsOpen(false); }}>
                   <div className="avatar">{chat.title[0]?.toUpperCase() || "S"}</div>
                   <div className="chat-meta"><strong>{chat.title}</strong><span>{chat.chat_type === "direct" ? "Личный чат" : "Групповой чат"}</span></div>
+                  {chat.pinned && <span className="chat-state-label">Закреплён</span>}
                 </motion.button>
               ))}
             </AnimatePresence>
@@ -1066,7 +1399,8 @@ export default function MessengerApp() {
         )}
       </aside>
 
-      <section className={`conversation ${isSettings || isProfile || (isContacts && !activeChat) || !activeChat ? "single-page" : ""}`}>
+      <section aria-label="Основная область STARK" className={`conversation ${isSettings || isProfile || (isContacts && !activeChat) || !activeChat ? "single-page" : ""} ${pageError ? "has-error" : ""}`}>
+        {pageError && <div className="toast-error" role="alert"><span>{pageError}</span><button className="button-secondary" onClick={() => setPageError("")}>Закрыть</button></div>}
         {isSettings ? (
           <div className="page-content">
             <h1>Настройки</h1>
@@ -1099,23 +1433,29 @@ export default function MessengerApp() {
         ) : activeChat ? (
           <>
             <header className="conversation-head">
-              <button className="icon-button mobile-list-toggle" onClick={() => setMobileListOpen(true)} aria-label="Показать список чатов">☰</button>
+              <button className="mobile-list-toggle button-secondary" onClick={() => setMobileListOpen(true)}>Список чатов</button>
               <div className="avatar">{activeChat.title[0]?.toUpperCase() || "S"}</div>
               <div className="conversation-title"><h2>{activeChat.title}</h2><p>{activeChat.chat_type === "direct" ? "Личный чат" : "Групповой чат"}</p></div>
-              <label className="message-search"><span>⌕</span><input value={messageSearch} onChange={event => void searchMessageHistory(event.target.value)} placeholder="Поиск" aria-label="Поиск в переписке" /></label>
-              {activeChat.chat_type === "direct" && activeChat.peer_id && <div className="conversation-actions">
-                <button className="icon-button" onClick={() => void startCall("audio")} aria-label="Начать аудиозвонок" title="Аудиозвонок">☎</button>
-                <button className="icon-button" onClick={() => void startCall("video")} aria-label="Начать видеозвонок" title="Видеозвонок">▣</button>
-              </div>}
+              <div className="conversation-tools">
+                <label className="message-search"><span aria-hidden="true">⌕</span><input type="search" value={messageSearch} onChange={event => void searchMessageHistory(event.target.value)} placeholder="Поиск в чате" aria-label="Поиск по сообщениям" /></label>
+                {activeChat.chat_type === "direct" && activeChat.peer_id && <>
+                  <button className="button-secondary" onClick={() => void startCall("audio")}>Аудиозвонок</button>
+                  <button className="button-secondary" onClick={() => void startCall("video")}>Видеозвонок</button>
+                </>}
+                <button className="button-secondary details-toggle" onClick={() => setDetailsOpen(value => !value)} aria-expanded={detailsOpen}>Сведения</button>
+              </div>
             </header>
             <div className="messages" aria-live="polite">
               {messageSearch.trim().length >= 2 && <div className="message-search-results">
                 <strong>Результаты поиска: {messageSearchResults.length}</strong>
                 {messageSearchResults.slice(0, 8).map(result => (
                   <button key={result.id} onClick={() => {
+                    setMessages(current => upsertMessage(current, result));
                     setMessageSearch("");
                     setMessageSearchResults([]);
-                    document.querySelector(`[data-message-id="${result.id}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+                    window.setTimeout(() => {
+                      document.querySelector(`[data-message-id="${result.id}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+                    }, 0);
                   }}>
                     {result.body}
                   </button>
@@ -1125,68 +1465,213 @@ export default function MessengerApp() {
                 <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} key={message.id}
                   data-message-id={message.id}
                   className={`message ${message.sender_id === me?.id ? "mine" : ""}`}>
+                  {message.reply_to_id && <div className="reply-reference">
+                    Ответ на: {currentMessages.find(item => item.id === message.reply_to_id)?.body || "Сообщение"}
+                  </div>}
+                  {message.pinned && <span className="message-status">Закреплённое сообщение</span>}
                   {message.attachment_url && <a className="attachment-link" href={`${API}${message.attachment_url}`} target="_blank" rel="noreferrer">
                     {message.attachment_type?.startsWith("image/")
                       ? <img src={`${API}${message.attachment_url}`} alt={message.attachment_name || "Изображение"} />
                       : message.attachment_type?.startsWith("video/")
-                        ? <video src={`${API}${message.attachment_url}`} controls />
+                        ? <video src={`${API}${message.attachment_url}`} controls aria-label={`Видео: ${message.attachment_name || "вложение"}`} />
                         : message.attachment_type?.startsWith("audio/")
-                          ? <audio src={`${API}${message.attachment_url}`} controls />
+                          ? <audio src={`${API}${message.attachment_url}`} controls aria-label={`Аудио: ${message.attachment_name || "вложение"}`} />
                           : `Скачать ${message.attachment_name || "файл"}`}
                   </a>}
                   <span>{message.body}</span>
                   {message.edited && <small className="edited-label">изменено</small>}
                   <small>{new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>
-                  {message.sender_id === me?.id && !message.deleted_for_all && <div className="message-actions">
-                    <button onClick={() => { setEditingMessageId(message.id); setDraft(message.body); }} aria-label="Изменить сообщение">✎</button>
-                    <button onClick={() => void deleteMessage(message.id)} aria-label="Удалить сообщение">×</button>
+                  {!message.deleted_for_all && <div className="message-actions" aria-label="Действия с сообщением">
+                    <button onClick={() => setReplyTo(message)}>Ответить</button>
+                    {message.sender_id === me?.id && <>
+                      <button onClick={() => { setEditingMessageId(message.id); setDraft(message.body); setReplyTo(null); }}>Изменить</button>
+                      <button className="message-delete" onClick={() => void deleteMessage(message.id)}>Удалить</button>
+                    </>}
+                    {canManageGroup && activeChat.chat_type === "group" && (
+                      <button onClick={() => void toggleMessagePin(message)}>
+                        {message.pinned ? "Открепить" : "Закрепить"}
+                      </button>
+                    )}
                   </div>}
                   <div className="message-reactions">
-                    {message.reactions.map(reaction => <button key={reaction.emoji} className={`reaction-chip ${reaction.reacted ? "reacted" : ""}`} onClick={() => void toggleReaction(message, reaction.emoji)} aria-label={`${reaction.emoji}, ${reaction.count} реакций`}>{reaction.emoji} {reaction.count}</button>)}
-                    <button className="reaction-add" onClick={() => setReactionMenuFor(reactionMenuFor === message.id ? null : message.id)} aria-label="Добавить реакцию">＋</button>
+                    {message.reactions.map(reaction => <button key={reaction.emoji} className={`reaction-chip ${reaction.reacted ? "reacted" : ""}`} onClick={() => void toggleReaction(message, reaction.emoji)} aria-label={`Поставить ${reaction.emoji}, сейчас ${reaction.count} реакций`}>{reaction.emoji} {reaction.count}</button>)}
+                    <button className="reaction-add" onClick={() => setReactionMenuFor(reactionMenuFor === message.id ? null : message.id)} aria-expanded={reactionMenuFor === message.id}>Добавить реакцию</button>
                     {reactionMenuFor === message.id && <div className="reaction-menu">{REACTION_EMOJIS.map(emoji => <button key={emoji} onClick={() => { void toggleReaction(message, emoji); setReactionMenuFor(null); }} aria-label={`Поставить реакцию ${emoji}`}>{emoji}</button>)}</div>}
                   </div>
                 </motion.div>
               ))}
               {currentMessages.length === 0 && <div className="empty-chat">Начните разговор — отправьте первое сообщение.</div>}
             </div>
-            <form className="composer" onSubmit={sendMessage}>
-              {editingMessageId !== null && <button className="composer-cancel" type="button" onClick={() => { setEditingMessageId(null); setDraft(""); }} aria-label="Отменить изменение">×</button>}
+            <div className="composer-area">
+              {replyTo && <div className="reply-compose">
+                <div><strong>Ответ {replyTo.sender_name}</strong><span>{replyTo.body}</span></div>
+                <button type="button" onClick={() => setReplyTo(null)}>Отменить ответ</button>
+              </div>}
+              <form className="composer" onSubmit={sendMessage}>
+              {editingMessageId !== null && <button className="composer-cancel" type="button" onClick={() => { setEditingMessageId(null); setDraft(""); }}>Отменить изменение</button>}
               <input ref={attachmentInputRef} className="attachment-input" type="file" accept="image/*,video/*,audio/*,.pdf,.txt,.doc,.docx,.zip" onChange={event => {
                 const file = event.target.files?.[0];
                 if (file) void uploadAttachment(file);
               }} aria-label="Выбрать файл" />
-              <button className="attach-button" type="button" onClick={() => attachmentInputRef.current?.click()} disabled={uploading} aria-label="Прикрепить файл">{uploading ? "…" : "＋"}</button>
-              <textarea value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && appSettings.enterToSend) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder={editingMessageId !== null ? "Изменить сообщение" : "Сообщение"} aria-label="Текст сообщения" maxLength={10000} rows={1} />
-              <button className="send" type="submit" disabled={!draft.trim() || sending} aria-label={editingMessageId !== null ? "Сохранить изменение" : "Отправить сообщение"}>{sending ? "…" : "➤"}</button>
-            </form>
+              <button className="button-secondary attach-button" type="button" onClick={() => attachmentInputRef.current?.click()} disabled={uploading}>{uploading ? "Загрузка…" : "Добавить файл"}</button>
+              <label className="composer-input-label">
+                <span className="visually-hidden">{editingMessageId !== null ? "Изменить сообщение" : "Текст сообщения"}</span>
+                <textarea value={draft} onChange={event => {
+                  setDraft(event.target.value);
+                    if (activeChat && editingMessageId === null) localStorage.setItem(`stark_draft_${activeChat.id}`, event.target.value);
+                }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && appSettings.enterToSend) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder={editingMessageId !== null ? "Изменить сообщение" : "Напишите сообщение…"} maxLength={10000} rows={1} />
+              </label>
+              <button className="button-primary send" type="submit" disabled={!draft.trim() || sending}>{sending ? "Отправка…" : editingMessageId !== null ? "Сохранить" : "Отправить"}</button>
+              </form>
+              <p className="composer-hint">Enter — отправить · Shift + Enter — новая строка · Черновик сохраняется на этом устройстве</p>
+            </div>
           </>
         ) : (
-          <div className="empty-state"><div className="brand">S</div><h2>Ваши разговоры — в STARK</h2><p>Выберите чат или найдите пользователя, чтобы начать общение.</p><Link className="primary-link" href="/contacts">Найти собеседника</Link></div>
+          <div className="empty-state"><div className="brand">S</div><h2>Ваши разговоры — в STARK</h2><p>Выберите чат, найдите собеседника или создайте группу.</p>
+            <div className="empty-state-actions">
+              <button className="button-secondary mobile-empty-action" onClick={() => setMobileListOpen(true)}>Открыть список чатов</button>
+              <Link className="primary-link" href="/contacts">Найти собеседника</Link>
+              <button className="button-secondary" onClick={() => {
+                setGroupError("");
+                setGroupTitle("");
+                setGroupSearch("");
+                setGroupSearchResults([]);
+                setGroupMembersToAdd([]);
+                setGroupCreatorOpen(true);
+              }}>Создать группу</button>
+            </div>
+          </div>
         )}
-        {pageError && <div className="toast-error" role="alert"><span>{pageError}</span><button onClick={() => setPageError("")} aria-label="Закрыть сообщение">×</button></div>}
       </section>
 
-      <aside className="details">
+      <aside className="details" aria-label="Сведения о чате">
         {activeChat ? (
           <>
+            <button className="details-close button-secondary" onClick={() => setDetailsOpen(false)}>Закрыть сведения</button>
             <div className="details-profile">
               <div className="avatar">{activeChat.title[0]?.toUpperCase() || "S"}</div>
               <h2>{activeChat.title}</h2><p>{activeChat.peer_username ? `@${activeChat.peer_username}` : activeChat.chat_type === "direct" ? "Избранное" : "Групповой чат"}</p>
             </div>
-            <h3>Сведения о чате</h3>
-            <p className="detail-note">{activeChat.chat_type === "direct" ? "Личный диалог между аккаунтами STARK." : "Общение с участниками группы."}</p>
+            <section className="details-section">
+              <h3>Настройки чата</h3>
+              <p className="detail-note">{activeChat.chat_type === "direct" ? "Личный диалог между аккаунтами STARK." : "Управление группой и её участниками."}</p>
+              <div className="details-actions">
+                <button className="button-secondary" onClick={() => void updateChatState({ pinned: !activeChat.pinned })}>
+                  {activeChat.pinned ? "Открепить чат" : "Закрепить чат"}
+                </button>
+                <button className="button-secondary" onClick={() => void updateChatState({ archived: !activeChat.archived })}>
+                  {activeChat.archived ? "Вернуть из архива" : "Архивировать чат"}
+                </button>
+              </div>
+            </section>
+            {activeChat.chat_type === "group" && <section className="details-section group-members">
+              <div className="section-heading"><h3>Участники</h3><span>{chatMembers.length}</span></div>
+              <p className="detail-note">{canManageGroup ? "Вы можете управлять участниками группы." : "Список участников группы."}</p>
+              {canManageGroup && <label className="field-label">
+                <span>Добавить участника</span>
+                <input type="search" value={memberSearch} onChange={event => {
+                  setMemberSearchResults([]);
+                  setMemberSearch(event.target.value);
+                }} placeholder="Имя или username" />
+              </label>}
+              {memberSearchResults.length > 0 && <div className="member-search-results">
+                {memberSearchResults.map(user => <button key={user.id} onClick={() => void addGroupMember(user)}>
+                  <span>{user.display_name} <small>@{user.username}</small></span><span>Добавить</span>
+                </button>)}
+              </div>}
+              {memberError && <p className="error" role="alert">{memberError}</p>}
+              <ul className="member-list">
+                {chatMembers.map(member => <li key={member.user_id}>
+                  <span className="member-avatar">{member.display_name[0]?.toUpperCase() || "?"}</span>
+                  <span className="member-name"><strong>{member.display_name}</strong><small>@{member.username} · {member.role === "owner" ? "Владелец" : member.role === "admin" ? "Администратор" : "Участник"}</small></span>
+                  {currentGroupRole === "owner" && member.user_id !== me?.id && <button className="member-action" onClick={() => void updateGroupMemberRole(member.user_id, member.role === "admin" ? "member" : "admin")}>
+                    {member.role === "admin" ? "Снять админку" : "Назначить админом"}
+                  </button>}
+                  {canManageGroup && member.user_id !== me?.id && member.role !== "owner" && <button className="member-action member-remove" onClick={() => void removeGroupMember(member.user_id)}>Удалить</button>}
+                </li>)}
+              </ul>
+            </section>}
           </>
         ) : (
           <div className="details-placeholder"><strong>STARK</strong><span>Выберите чат, чтобы увидеть его сведения</span></div>
         )}
       </aside>
     </main>
+    <AnimatePresence>
+      {groupCreatorOpen && <motion.div
+        className="modal-backdrop"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        onClick={() => setGroupCreatorOpen(false)}
+      >
+        <motion.section
+          ref={groupDialogRef}
+          className="group-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="group-dialog-title"
+          initial={{ opacity: 0, y: 18, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 10, scale: 0.99 }}
+          transition={{ duration: 0.2, ease: "easeOut" }}
+          onClick={event => event.stopPropagation()}
+        >
+          <header className="group-dialog-header">
+            <div>
+              <h2 id="group-dialog-title">Создать группу</h2>
+              <p>Выберите название и добавьте хотя бы одного участника.</p>
+            </div>
+            <button className="button-secondary" type="button" onClick={() => setGroupCreatorOpen(false)}>Закрыть</button>
+          </header>
+          <form id="create-group-form" className="group-dialog-body" onSubmit={createGroup}>
+            <label className="field-label" htmlFor="group-title">
+              <span>Название группы</span>
+              <input id="group-title" value={groupTitle} onChange={event => setGroupTitle(event.target.value)} maxLength={128} required autoFocus />
+            </label>
+            <label className="field-label" htmlFor="group-member-search">
+              <span>Найти участников по имени или username</span>
+              <input id="group-member-search" type="search" value={groupSearch} onChange={event => {
+                setGroupSearchResults([]);
+                setGroupSearch(event.target.value);
+              }} placeholder="Например, username" />
+            </label>
+            {groupMembersToAdd.length > 0 && <div className="selected-members" aria-label="Выбранные участники">
+              {groupMembersToAdd.map(user => <span className="selected-member" key={user.id}>
+                {user.display_name}
+                <button type="button" aria-label={`Убрать ${user.display_name}`} onClick={() => setGroupMembersToAdd(current => current.filter(item => item.id !== user.id))}>Убрать</button>
+              </span>)}
+            </div>}
+            {groupSearchResults.length > 0 && <div className="group-search-results" aria-label="Результаты поиска пользователей">
+              {groupSearchResults
+                .filter(user => !groupMembersToAdd.some(member => member.id === user.id))
+                .map(user => <button type="button" key={user.id} onClick={() => {
+                  setGroupMembersToAdd(current => [...current, user]);
+                  setGroupSearch("");
+                  setGroupSearchResults([]);
+                }}>
+                  <span>{user.display_name}<small>@{user.username}</small></span>
+                  <span>Добавить</span>
+                </button>)}
+            </div>}
+            {groupSearch.trim().length > 0 && groupSearch.trim().length < 2 && <p className="list-hint">Введите минимум 2 символа для поиска.</p>}
+            {groupError && <p className="error" role="alert">{groupError}</p>}
+            {groupMembersToAdd.length === 0 && <p className="list-hint">Чтобы создать группу, добавьте одного или нескольких пользователей.</p>}
+          </form>
+          <footer className="group-dialog-footer">
+            <button className="button-secondary" type="button" onClick={() => setGroupCreatorOpen(false)}>Отмена</button>
+            <button className="button-primary" type="submit" form="create-group-form" disabled={creatingGroup || !groupTitle.trim() || groupMembersToAdd.length === 0}>
+              {creatingGroup ? "Создаём группу…" : "Создать группу"}
+            </button>
+          </footer>
+        </motion.section>
+      </motion.div>}
+    </AnimatePresence>
     {callPhase !== "idle" && <div className="call-backdrop">
       <section className="call-dialog" role="dialog" aria-modal="true" aria-label="Звонок STARK">
         <div className="call-dialog-head">
           <div><h2>{incomingCall ? "Входящий звонок" : activeCall?.peerName || "Звонок"}</h2><p>{callPhase === "incoming" ? (incomingCall?.mode === "video" ? "Видеозвонок" : "Аудиозвонок") : callPhase === "calling" ? "Вызов…" : callPhase === "connecting" ? "Подключение…" : "Соединение установлено"}</p></div>
-          {callPhase !== "incoming" && <button className="icon-button" onClick={rejectOrEndCall} aria-label="Завершить звонок">×</button>}
+          {callPhase !== "incoming" && <button className="button-secondary" onClick={rejectOrEndCall}>Завершить звонок</button>}
         </div>
         {(activeCall?.mode === "video" || incomingCall?.mode === "video") && <div className="call-videos">
           {remoteStream && <video ref={remoteVideoRef} autoPlay playsInline aria-label="Видео собеседника" />}
@@ -1206,7 +1691,7 @@ export default function MessengerApp() {
         </div>
       </section>
     </div>}
-    {callError && callPhase === "idle" && <div className="toast-error call-toast" role="alert"><span>{callError}</span><button onClick={() => setCallError("")} aria-label="Закрыть сообщение">×</button></div>}
+    {callError && callPhase === "idle" && <div className="toast-error call-toast" role="alert"><span>{callError}</span><button className="button-secondary" onClick={() => setCallError("")}>Закрыть</button></div>}
     </>
   );
 }

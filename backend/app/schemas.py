@@ -71,6 +71,9 @@ class ChatResponse(BaseModel):
     avatar_url: str | None = None
     peer_id: int | None = None
     peer_username: str | None = None
+    pinned: bool = False
+    archived: bool = False
+    draft: str | None = None
 
 
 class MessageCreateRequest(BaseModel):

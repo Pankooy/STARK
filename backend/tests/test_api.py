@@ -415,6 +415,14 @@ def test_message_edit_delete_search_attachment_and_chat_state(isolated_db):
         assert edited.status_code == 200
         assert edited.json()["edited"] is True
 
+        reply = client.post(
+            f"/api/chats/{chat['id']}/messages",
+            headers=headers,
+            json={"body": "A reply", "reply_to_id": message["id"]},
+        )
+        assert reply.status_code == 201
+        assert reply.json()["reply_to_id"] == message["id"]
+
         search = client.get(
             f"/api/chats/{chat['id']}/search?q=edited",
             headers=bob_headers,
@@ -436,6 +444,12 @@ def test_message_edit_delete_search_attachment_and_chat_state(isolated_db):
         assert upload.status_code == 201
         assert upload.json()["attachment_name"] == "note.txt"
 
+        history = client.get(
+            f"/api/chats/{chat['id']}/messages",
+            headers=headers,
+        )
+        assert any(item["attachment_url"] == upload.json()["attachment_url"] for item in history.json())
+
         state = client.patch(
             f"/api/chats/{chat['id']}/state",
             headers=headers,
@@ -447,3 +461,7 @@ def test_message_edit_delete_search_attachment_and_chat_state(isolated_db):
             "archived": False,
             "draft": "saved draft",
         }
+        chat_list = client.get("/api/chats", headers=headers)
+        saved_chat = next(item for item in chat_list.json() if item["id"] == chat["id"])
+        assert saved_chat["pinned"] is True
+        assert saved_chat["draft"] == "saved draft"
