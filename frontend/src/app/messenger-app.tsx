@@ -1348,9 +1348,15 @@ export default function MessengerApp() {
       <aside className="rail">
         <Link className="brand" href="/" aria-label="STARK — чаты"><Image className="brand-image" src="/stark-icon.png" alt="" width={44} height={44} /><span className="brand-name">STARK</span></Link>
         <nav className="rail-nav" aria-label="Основная навигация">
-            <Link className={`nav-item ${!isContacts && !isSettings && !isProfile ? "active" : ""}`} href="/" aria-current={!isContacts && !isSettings && !isProfile ? "page" : undefined}><span aria-hidden="true">▰</span><span>Чаты</span></Link>
-            <Link className={`nav-item ${isContacts ? "active" : ""}`} href="/contacts" aria-current={isContacts ? "page" : undefined}><span aria-hidden="true">◉</span><span>Контакты</span></Link>
-            <Link className={`nav-item ${isSettings ? "active" : ""}`} href="/settings" aria-current={isSettings ? "page" : undefined}><span aria-hidden="true">⚙</span><span>Настройки</span></Link>
+            <Link className={`nav-item ${!isContacts && !isSettings && !isProfile ? "active" : ""}`} href="/" aria-current={!isContacts && !isSettings && !isProfile ? "page" : undefined}>
+              <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M5 5.5h14A1.5 1.5 0 0 1 20.5 7v9a1.5 1.5 0 0 1-1.5 1.5H8l-4.5 3v-13A2 2 0 0 1 5.5 5.5Z" /><path d="M8 10h8M8 13.5h5" /></svg><span>Чаты</span>
+            </Link>
+            <Link className={`nav-item ${isContacts ? "active" : ""}`} href="/contacts" aria-current={isContacts ? "page" : undefined}>
+              <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="8" r="3.25" /><path d="M3.5 19v-1.25A4.75 4.75 0 0 1 8.25 13h1.5a4.75 4.75 0 0 1 4.75 4.75V19Z" /><path d="M16 5.1a3.25 3.25 0 0 1 0 6.3M16.5 13h.25a4.75 4.75 0 0 1 3.75 4.75V19H17" /></svg><span>Контакты</span>
+            </Link>
+            <Link className={`nav-item ${isSettings ? "active" : ""}`} href="/settings" aria-current={isSettings ? "page" : undefined}>
+              <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" /><path d="m19.4 15 .1.1a1.7 1.7 0 1 1-2.4 2.4l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a1.7 1.7 0 1 1-3.4 0v-.2a1.7 1.7 0 0 0-2.9-1.2l-.1.1a1.7 1.7 0 1 1-2.4-2.4l.1-.1a1.7 1.7 0 0 0-1.2-2.9H4a1.7 1.7 0 1 1 0-3.4h.2a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a1.7 1.7 0 1 1 2.4-2.4l.1.1a1.7 1.7 0 0 0 2.9-1.2V4a1.7 1.7 0 1 1 3.4 0v.2a1.7 1.7 0 0 0 2.9 1.2l.1-.1a1.7 1.7 0 1 1 2.4 2.4l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a1.7 1.7 0 1 1 0 3.4h-.2a1.7 1.7 0 0 0-1.2.9Z" /></svg><span>Настройки</span>
+            </Link>
         </nav>
         <Link className="rail-profile" href="/profile" title={`Профиль ${me?.display_name || ""}`}>
           <span className="avatar">{me?.display_name?.[0]?.toUpperCase() || "U"}</span>
@@ -1365,7 +1371,7 @@ export default function MessengerApp() {
         </div>
         {isContacts ? (
           <>
-            <label className="search"><span aria-hidden="true">⌕</span><input type="search" value={contactQuery} onChange={event => setContactQuery(event.target.value)} placeholder="Имя или username" aria-label="Поиск пользователей" /></label>
+            <label className="search"><svg className="search-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="10.8" cy="10.8" r="6.3" /><path d="m16 16 4.2 4.2" /></svg><input type="search" value={contactQuery} onChange={event => setContactQuery(event.target.value)} placeholder="Имя или username" aria-label="Поиск пользователей" /></label>
             <div className="list-hint">{contactQuery.trim().length < 2 ? "Введите минимум 2 символа" : searching ? "Ищем пользователей…" : `${users.length} найдено`}</div>
             {visibleUsers.map(user => (
               <button className="chat-row" key={user.id} onClick={() => void startChat(user)}>
@@ -1393,7 +1399,7 @@ export default function MessengerApp() {
               {showArchived ? "Показать все чаты" : "Архивные чаты"}
               <span>{chats.filter(chat => chat.archived).length}</span>
             </button>
-            <label className="search"><span aria-hidden="true">Поиск</span><input type="search" value={chatFilter} onChange={event => setChatFilter(event.target.value)} placeholder="Название чата" aria-label="Поиск по чатам" /></label>
+            <label className="search"><svg className="search-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="10.8" cy="10.8" r="6.3" /><path d="m16 16 4.2 4.2" /></svg><input type="search" value={chatFilter} onChange={event => setChatFilter(event.target.value)} placeholder="Название чата" aria-label="Поиск по чатам" /></label>
             <AnimatePresence>
               {visibleChats.map(chat => (
                 <motion.button layout initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} key={chat.id}
@@ -1449,7 +1455,7 @@ export default function MessengerApp() {
               <div className="avatar">{activeChat.title[0]?.toUpperCase() || "S"}</div>
               <div className="conversation-title"><h2>{activeChat.title}</h2><p>{activeChat.chat_type === "direct" ? "Личный чат" : "Групповой чат"}</p></div>
               <div className="conversation-tools">
-                <label className="message-search"><span aria-hidden="true">⌕</span><input type="search" value={messageSearch} onChange={event => void searchMessageHistory(event.target.value)} placeholder="Поиск в чате" aria-label="Поиск по сообщениям" /></label>
+                <label className="message-search"><svg className="search-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="10.8" cy="10.8" r="6.3" /><path d="m16 16 4.2 4.2" /></svg><input type="search" value={messageSearch} onChange={event => void searchMessageHistory(event.target.value)} placeholder="Поиск в чате" aria-label="Поиск по сообщениям" /></label>
                 {activeChat.chat_type === "direct" && activeChat.peer_id && <>
                   <button className="button-secondary" onClick={() => void startCall("audio")}>Аудиозвонок</button>
                   <button className="button-secondary" onClick={() => void startCall("video")}>Видеозвонок</button>
