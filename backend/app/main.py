@@ -56,30 +56,48 @@ from .security import (
 settings = get_settings()
 bearer = HTTPBearer(auto_error=True)
 
+SCHEMA_ADDITIONS = (
+    ("chat_members", "pinned", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("chat_members", "archived", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("chat_members", "draft", "TEXT"),
+    ("messages", "pinned", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    (
+        "messages",
+        "reply_to_id",
+        "INTEGER REFERENCES messages(id) ON DELETE SET NULL",
+    ),
+    (
+        "messages",
+        "forwarded_from_id",
+        "INTEGER REFERENCES messages(id) ON DELETE SET NULL",
+    ),
+    ("messages", "attachment_url", "TEXT"),
+    ("messages", "attachment_name", "VARCHAR(255)"),
+    ("messages", "attachment_type", "VARCHAR(128)"),
+    ("messages", "attachment_size", "INTEGER"),
+)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-        if "sqlite" in str(connection.engine.url):
-            for table, column, definition in (
-                ("chat_members", "pinned", "BOOLEAN NOT NULL DEFAULT 0"),
-                ("chat_members", "archived", "BOOLEAN NOT NULL DEFAULT 0"),
-                ("chat_members", "draft", "TEXT"),
-                ("messages", "pinned", "BOOLEAN NOT NULL DEFAULT 0"),
-                ("messages", "reply_to_id", "INTEGER"),
-                ("messages", "forwarded_from_id", "INTEGER"),
-                ("messages", "attachment_url", "TEXT"),
-                ("messages", "attachment_name", "VARCHAR(255)"),
-                ("messages", "attachment_type", "VARCHAR(128)"),
-                ("messages", "attachment_size", "INTEGER"),
-            ):
+        if connection.dialect.name == "sqlite":
+            for table, column, definition in SCHEMA_ADDITIONS:
                 result = await connection.execute(text(f"PRAGMA table_info({table})"))
                 names = {row[1] for row in result.fetchall()}
                 if column not in names:
                     await connection.execute(
                         text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
                     )
+        elif connection.dialect.name == "postgresql":
+            for table, column, definition in SCHEMA_ADDITIONS:
+                await connection.execute(
+                    text(
+                        f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS "
+                        f"{column} {definition}"
+                    )
+                )
     yield
 
 

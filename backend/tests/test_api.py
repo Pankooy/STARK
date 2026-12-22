@@ -4,6 +4,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -29,6 +30,47 @@ def isolated_db(tmp_path, monkeypatch):
     yield
     main.app.dependency_overrides.clear()
     asyncio.run(test_engine.dispose())
+
+
+@pytest.mark.asyncio
+async def test_startup_adds_new_columns_to_existing_sqlite_schema(tmp_path, monkeypatch):
+    test_engine = create_async_engine(
+        URL.create("sqlite+aiosqlite", database=str(tmp_path / "legacy.db"))
+    )
+    async with test_engine.begin() as connection:
+        await connection.execute(text(
+            "CREATE TABLE chat_members ("
+            "id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, "
+            "user_id INTEGER NOT NULL, role VARCHAR(32) NOT NULL)"
+        ))
+        await connection.execute(text(
+            "CREATE TABLE messages ("
+            "id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, "
+            "sender_id INTEGER NOT NULL, body TEXT NOT NULL, "
+            "edited BOOLEAN NOT NULL, deleted_for_all BOOLEAN NOT NULL, "
+            "created_at DATETIME NOT NULL)"
+        ))
+
+    monkeypatch.setattr(main, "engine", test_engine)
+    async with main.app.router.lifespan_context(main.app):
+        async with test_engine.connect() as connection:
+            columns = await connection.run_sync(
+                lambda sync_connection: {
+                    table: {column["name"] for column in inspect(sync_connection).get_columns(table)}
+                    for table in ("chat_members", "messages")
+                }
+            )
+        assert {"pinned", "archived", "draft"} <= columns["chat_members"]
+        assert {
+            "pinned",
+            "reply_to_id",
+            "forwarded_from_id",
+            "attachment_url",
+            "attachment_name",
+            "attachment_type",
+            "attachment_size",
+        } <= columns["messages"]
+    await test_engine.dispose()
 
 
 @pytest.mark.asyncio
