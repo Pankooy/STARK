@@ -86,10 +86,14 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="STARK API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=list(dict.fromkeys([
-        "https://stark-h850qmfey-pankooy.vercel.app",
-        *settings.cors_origin_list,
-    ])),
+    allow_origins=list(
+        dict.fromkeys(
+            [
+                "https://stark-rosy-omega.vercel.app",
+                *settings.cors_origin_list,
+            ]
+        )
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -370,7 +374,9 @@ async def add_chat_member(
         )
     )
     if membership is None or membership.role not in {"admin", "owner"}:
-        raise HTTPException(status_code=403, detail="Only administrators can add members")
+        raise HTTPException(
+            status_code=403, detail="Only administrators can add members"
+        )
     chat = await db.get(Chat, chat_id)
     if chat is None or chat.chat_type != ChatType.GROUP:
         raise HTTPException(status_code=404, detail="Group not found")
@@ -403,9 +409,13 @@ async def remove_chat_member(
         )
     )
     if membership is None or membership.role not in {"admin", "owner"}:
-        raise HTTPException(status_code=403, detail="Only administrators can remove members")
+        raise HTTPException(
+            status_code=403, detail="Only administrators can remove members"
+        )
     if user_id == current.id:
-        raise HTTPException(status_code=409, detail="Use the leave-chat action to remove yourself")
+        raise HTTPException(
+            status_code=409, detail="Use the leave-chat action to remove yourself"
+        )
     target = await db.scalar(
         select(ChatMember).where(
             ChatMember.chat_id == chat_id,
@@ -724,7 +734,9 @@ async def edit_message(
     if message is None:
         raise HTTPException(status_code=404, detail="Message not found")
     if message.sender_id != current.id:
-        raise HTTPException(status_code=403, detail="Only the author can edit this message")
+        raise HTTPException(
+            status_code=403, detail="Only the author can edit this message"
+        )
     if message.deleted_for_all:
         raise HTTPException(status_code=409, detail="Deleted messages cannot be edited")
     message.body = payload.body
@@ -776,7 +788,9 @@ async def delete_message(
     if message is None:
         raise HTTPException(status_code=404, detail="Message not found")
     if message.sender_id != current.id:
-        raise HTTPException(status_code=403, detail="Only the author can delete this message")
+        raise HTTPException(
+            status_code=403, detail="Only the author can delete this message"
+        )
     message.deleted_for_all = True
     message.body = "Сообщение удалено"
     await db.commit()
@@ -803,7 +817,9 @@ async def pin_message(
     if member is None:
         raise HTTPException(status_code=403, detail="Not a member of this chat")
     if member.role not in {"admin", "owner"}:
-        raise HTTPException(status_code=403, detail="Only administrators can pin messages")
+        raise HTTPException(
+            status_code=403, detail="Only administrators can pin messages"
+        )
     message = await db.scalar(
         select(Message).where(Message.id == message_id, Message.chat_id == chat_id)
     )
@@ -832,7 +848,12 @@ async def search_chats(
         .limit(50)
     )
     return [
-        ChatResponse(id=chat.id, title=chat.title, chat_type=chat.chat_type.value, avatar_url=chat.avatar_url)
+        ChatResponse(
+            id=chat.id,
+            title=chat.title,
+            chat_type=chat.chat_type.value,
+            avatar_url=chat.avatar_url,
+        )
         for chat in chats
     ]
 
@@ -882,7 +903,9 @@ async def search_messages(
     ]
 
 
-@app.post("/api/chats/{chat_id}/attachments", response_model=MessageResponse, status_code=201)
+@app.post(
+    "/api/chats/{chat_id}/attachments", response_model=MessageResponse, status_code=201
+)
 async def upload_attachment(
     chat_id: int,
     file: UploadFile = File(...),
@@ -899,10 +922,18 @@ async def upload_attachment(
         raise HTTPException(status_code=403, detail="Not a member of this chat")
     content_type = file.content_type or "application/octet-stream"
     if content_type not in {
-        "image/jpeg", "image/png", "image/gif", "image/webp",
-        "video/mp4", "video/webm",
-        "audio/mpeg", "audio/mp4", "audio/webm", "audio/ogg",
-        "application/pdf", "text/plain",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "video/mp4",
+        "video/webm",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/webm",
+        "audio/ogg",
+        "application/pdf",
+        "text/plain",
         "application/msword",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "application/zip",
