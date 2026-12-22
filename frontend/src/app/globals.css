@@ -1524,3 +1524,82 @@ select:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+.brand {
+  overflow: hidden;
+  background: transparent;
+  box-shadow: none;
+  object-fit: cover;
+}
+
+.brand-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+.password-input-wrap {
+  position: relative;
+}
+
+.password-input-wrap input {
+  padding-right: 52px;
+}
+
+.password-visibility {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.password-visibility:hover {
+  background: var(--glass);
+  color: var(--foreground);
+}
+
+.password-visibility svg {
+  width: 20px;
+  height: 20px;
+}
+
+.message-actions {
+  flex-wrap: wrap;
+}
+
+.message-actions .message-action-icon {
+  display: grid;
+  flex: 0 0 36px;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  place-items: center;
+  padding: 0;
+}
+
+.message-action-icon svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.message-actions .message-delete {
+  color: #ffb2b2;
+}
+
+.message-actions .message-action-icon:focus-visible,
+.password-visibility:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

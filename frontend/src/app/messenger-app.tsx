@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -171,6 +172,7 @@ export default function MessengerApp() {
   const router = useRouter();
   const [me, setMe] = useState<User | null>(null);
   const [mode, setMode] = useState<"login" | "register">("login");
+  const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState("");
   const [pageError, setPageError] = useState("");
   const [chats, setChats] = useState<Chat[]>([]);
@@ -1292,12 +1294,12 @@ export default function MessengerApp() {
     if (remoteAudioRef.current) remoteAudioRef.current.srcObject = remoteStream;
   }, [remoteStream]);
 
-  if (!hydrated) return <main className="startup"><div className="brand">S</div></main>;
+  if (!hydrated) return <main className="startup"><Image className="brand" src="/stark-icon.png" alt="STARK" width={44} height={44} priority /></main>;
 
   if (!token) return (
     <main className="auth">
       <motion.section initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} className="auth-card">
-        <div className="brand">S</div>
+        <Image className="brand" src="/stark-icon.png" alt="STARK" width={44} height={44} priority />
         <h1>{mode === "login" ? "Добро пожаловать" : "Создать аккаунт"}</h1>
         <p>{mode === "login" ? "Войдите в STARK" : "Начните общение в STARK"}</p>
         <form onSubmit={submitAuth}>
@@ -1306,11 +1308,21 @@ export default function MessengerApp() {
             <div className="field"><label htmlFor="username">Username</label><input id="username" name="username" pattern="[A-Za-z0-9_]{3,64}" required /></div>
           </>}
           <div className="field"><label htmlFor="email">Email</label><input id="email" name="email" type="email" autoComplete="email" required /></div>
-          <div className="field"><label htmlFor="password">Пароль</label><input id="password" name="password" type="password" minLength={8} autoComplete={mode === "login" ? "current-password" : "new-password"} required /></div>
+          <div className="field">
+            <label htmlFor="password">Пароль</label>
+            <div className="password-input-wrap">
+              <input id="password" name="password" type={showPassword ? "text" : "password"} minLength={8} autoComplete={mode === "login" ? "current-password" : "new-password"} required />
+              <button className="password-visibility" type="button" onClick={() => setShowPassword(visible => !visible)} aria-label={showPassword ? "Скрыть пароль" : "Показать пароль"} aria-pressed={showPassword} title={showPassword ? "Скрыть пароль" : "Показать пароль"}>
+                {showPassword
+                  ? <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3l18 18" /><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" /><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c5 0 8.5 4.5 9.5 7-.4 1-1.2 2-2.1 2.9" /><path d="M6.2 6.2C3.9 7.6 2.8 9.5 2.5 12c1 2.5 4.5 7 9.5 7 1 0 2-.2 2.9-.5" /></svg>
+                  : <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 12s3.5-7 9.5-7 9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z" /><circle cx="12" cy="12" r="2.5" /></svg>}
+              </button>
+            </div>
+          </div>
           {formError && <div className="error" role="alert">{formError}</div>}
           <button className="primary" type="submit">{mode === "login" ? "Войти" : "Создать аккаунт"}</button>
         </form>
-        <button className="auth-switch" onClick={() => { setFormError(""); setMode(mode === "login" ? "register" : "login"); }}>
+        <button className="auth-switch" onClick={() => { setFormError(""); setShowPassword(false); setMode(mode === "login" ? "register" : "login"); }}>
           {mode === "login" ? "Нет аккаунта? Создать" : "Уже есть аккаунт? Войти"}
         </button>
       </motion.section>
@@ -1334,7 +1346,7 @@ export default function MessengerApp() {
     <>
     <main className={`app-shell ${isMobileListOpen ? "mobile-list-open" : ""} ${detailsOpen ? "details-open" : ""}`}>
       <aside className="rail">
-        <Link className="brand" href="/" aria-label="STARK — чаты"><span>S</span><span className="brand-name">STARK</span></Link>
+        <Link className="brand" href="/" aria-label="STARK — чаты"><Image className="brand-image" src="/stark-icon.png" alt="" width={44} height={44} /><span className="brand-name">STARK</span></Link>
         <nav className="rail-nav" aria-label="Основная навигация">
             <Link className={`nav-item ${!isContacts && !isSettings && !isProfile ? "active" : ""}`} href="/" aria-current={!isContacts && !isSettings && !isProfile ? "page" : undefined}><span aria-hidden="true">▰</span><span>Чаты</span></Link>
             <Link className={`nav-item ${isContacts ? "active" : ""}`} href="/contacts" aria-current={isContacts ? "page" : undefined}><span aria-hidden="true">◉</span><span>Контакты</span></Link>
@@ -1429,7 +1441,7 @@ export default function MessengerApp() {
             </form>
           </div>
         ) : isContacts && !activeChat ? (
-          <div className="empty-state"><div className="brand">S</div><h2>Найдите собеседника</h2><p>Ищите пользователей по имени или username и начните личный диалог.</p></div>
+          <div className="empty-state"><Image className="brand" src="/stark-icon.png" alt="STARK" width={44} height={44} /><h2>Найдите собеседника</h2><p>Ищите пользователей по имени или username и начните личный диалог.</p></div>
         ) : activeChat ? (
           <>
             <header className="conversation-head">
@@ -1482,10 +1494,16 @@ export default function MessengerApp() {
                   {message.edited && <small className="edited-label">изменено</small>}
                   <small>{new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>
                   {!message.deleted_for_all && <div className="message-actions" aria-label="Действия с сообщением">
-                    <button onClick={() => setReplyTo(message)}>Ответить</button>
+                    <button className="message-action-icon" type="button" onClick={() => setReplyTo(message)} aria-label="Ответить" title="Ответить">
+                      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 17 4 12l5-5" /><path d="M20 18v-2a4 4 0 0 0-4-4H4" /></svg>
+                    </button>
                     {message.sender_id === me?.id && <>
-                      <button onClick={() => { setEditingMessageId(message.id); setDraft(message.body); setReplyTo(null); }}>Изменить</button>
-                      <button className="message-delete" onClick={() => void deleteMessage(message.id)}>Удалить</button>
+                      <button className="message-action-icon" type="button" onClick={() => { setEditingMessageId(message.id); setDraft(message.body); setReplyTo(null); }} aria-label="Изменить" title="Изменить">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m15 5 4 4" /><path d="M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z" /></svg>
+                      </button>
+                      <button className="message-action-icon message-delete" type="button" onClick={() => void deleteMessage(message.id)} aria-label="Удалить" title="Удалить">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="m19 6-1 14H6L5 6" /><path d="M10 11v5M14 11v5" /></svg>
+                      </button>
                     </>}
                     {canManageGroup && activeChat.chat_type === "group" && (
                       <button onClick={() => void toggleMessagePin(message)}>
@@ -1527,7 +1545,7 @@ export default function MessengerApp() {
             </div>
           </>
         ) : (
-          <div className="empty-state"><div className="brand">S</div><h2>Ваши разговоры — в STARK</h2><p>Выберите чат, найдите собеседника или создайте группу.</p>
+          <div className="empty-state"><Image className="brand" src="/stark-icon.png" alt="STARK" width={44} height={44} /><h2>Ваши разговоры — в STARK</h2><p>Выберите чат, найдите собеседника или создайте группу.</p>
             <div className="empty-state-actions">
               <button className="button-secondary mobile-empty-action" onClick={() => setMobileListOpen(true)}>Открыть список чатов</button>
               <Link className="primary-link" href="/contacts">Найти собеседника</Link>

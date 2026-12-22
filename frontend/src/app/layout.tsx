@@ -15,6 +15,10 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "STARK Messenger",
   description: "Premium cross-platform messenger",
+  icons: {
+    icon: "/stark-icon.png",
+    apple: "/stark-icon.png",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
