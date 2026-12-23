@@ -50,7 +50,8 @@ Set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` if the API is not at `http://
 - Profile display and edits (username, display name, bio).
 - Reusable, idempotent personal chats between registered accounts.
 - Persistent message history and WebSocket delivery to connected chat members.
-- Per-user message reactions with live updates.
+- Per-user message reactions with live updates, an emoji picker, and browser-recorded voice messages.
+- Per-message deletion for yourself or (for your own messages) everyone; chat history can be cleared for yourself or all participants.
 - Contacts, profile and settings pages with persisted theme, text size, Enter-to-send and desktop notification preferences.
 - One-to-one WebRTC audio/video calls with mute, camera toggle, accept, decline and hang-up controls.
 - Authenticated WebSocket signaling restricted to members of the same direct chat.
@@ -60,7 +61,7 @@ Set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` if the API is not at `http://
 
 WebRTC calls use STUN by default. STUN alone cannot connect peers across every NAT or restrictive firewall; configure a TURN relay for reliable calls across networks. Set `TURN_URLS` and `TURN_SHARED_SECRET` in `backend/.env`, and configure coturn to use the same shared secret. The shared secret stays on the backend; the API issues time-limited credentials to signed-in users.
 
-Calls are one-to-one and require both users to have STARK open. Group calls, call history, push notifications while the app is closed, email/SMS verification, account recovery, media uploads, rate limiting and end-to-end encryption are not implemented. The Docker Compose file provides local infrastructure services but these are not yet wired into application flows.
+Calls are one-to-one and require both users to have STARK open. Voice recording requires browser microphone permission and localhost or HTTPS. Group calls, call history, push notifications while the app is closed, email/SMS verification, account recovery, rate limiting and end-to-end encryption are not implemented. The Docker Compose file provides local infrastructure services but these are not yet wired into application flows.
 
 ## Checks
 

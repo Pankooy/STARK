@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -18,6 +19,8 @@ def isolated_db(tmp_path, monkeypatch):
         "sqlite+aiosqlite",
         database=str(tmp_path / "stark-test.db"),
     ))
+    upload_dir = tmp_path / "uploads"
+    upload_dir.mkdir()
     test_sessions = async_sessionmaker(test_engine, expire_on_commit=False)
 
     async def override_get_db():
@@ -26,6 +29,7 @@ def isolated_db(tmp_path, monkeypatch):
 
     monkeypatch.setattr(main, "engine", test_engine)
     monkeypatch.setattr(main, "SessionLocal", test_sessions)
+    monkeypatch.setattr(main, "UPLOAD_DIR", upload_dir)
     main.app.dependency_overrides[get_db] = override_get_db
     yield
     main.app.dependency_overrides.clear()
@@ -60,16 +64,20 @@ async def test_startup_adds_new_columns_to_existing_sqlite_schema(tmp_path, monk
                     for table in ("chat_members", "messages")
                 }
             )
-        assert {"pinned", "archived", "draft"} <= columns["chat_members"]
-        assert {
-            "pinned",
-            "reply_to_id",
-            "forwarded_from_id",
-            "attachment_url",
-            "attachment_name",
-            "attachment_type",
-            "attachment_size",
-        } <= columns["messages"]
+            tables = await connection.run_sync(
+                lambda sync_connection: inspect(sync_connection).get_table_names()
+            )
+            assert {"pinned", "archived", "draft"} <= columns["chat_members"]
+            assert "message_hidden_for_users" in tables
+            assert {
+                "pinned",
+                "reply_to_id",
+                "forwarded_from_id",
+                "attachment_url",
+                "attachment_name",
+                "attachment_type",
+                "attachment_size",
+            } <= columns["messages"]
     await test_engine.dispose()
 
 
@@ -444,6 +452,14 @@ def test_message_edit_delete_search_attachment_and_chat_state(isolated_db):
         assert upload.status_code == 201
         assert upload.json()["attachment_name"] == "note.txt"
 
+        voice = client.post(
+            f"/api/chats/{chat['id']}/attachments",
+            headers=headers,
+            files={"file": ("voice.webm", b"audio data", "audio/webm;codecs=opus")},
+        )
+        assert voice.status_code == 201
+        assert voice.json()["attachment_type"] == "audio/webm"
+
         history = client.get(
             f"/api/chats/{chat['id']}/messages",
             headers=headers,
@@ -465,3 +481,104 @@ def test_message_edit_delete_search_attachment_and_chat_state(isolated_db):
         saved_chat = next(item for item in chat_list.json() if item["id"] == chat["id"])
         assert saved_chat["pinned"] is True
         assert saved_chat["draft"] == "saved draft"
+
+
+def test_messages_can_be_hidden_per_user_and_chat_can_be_cleared(isolated_db):
+    with TestClient(main.app) as client:
+        suffix = uuid4().hex[:12]
+
+        def register(username: str):
+            response = client.post("/api/auth/register", json={
+                "email": f"{username}@example.com",
+                "password": "secure-test-password",
+                "username": username,
+                "display_name": username.title(),
+            })
+            assert response.status_code == 201
+            return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+        alice_headers = register(f"clearalice_{suffix}")
+        bob_headers = register(f"clearbob_{suffix}")
+        bob = client.get("/api/me", headers=bob_headers).json()
+        chat = client.post(
+            f"/api/chats/direct/{bob['id']}",
+            headers=alice_headers,
+        ).json()
+        message = client.post(
+            f"/api/chats/{chat['id']}/messages",
+            headers=alice_headers,
+            json={"body": "Keep this for Bob"},
+        ).json()
+        message_url = f"/api/chats/{chat['id']}/messages/{message['id']}"
+
+        hidden = client.delete(message_url, headers=bob_headers)
+        assert hidden.status_code == 204
+        assert client.get(
+            f"/api/chats/{chat['id']}/messages", headers=bob_headers
+        ).json() == []
+        assert len(client.get(
+            f"/api/chats/{chat['id']}/messages", headers=alice_headers
+        ).json()) == 1
+        forbidden = client.delete(
+            f"{message_url}?for_all=true", headers=bob_headers
+        )
+        assert forbidden.status_code == 403
+
+        client.post(
+            f"/api/chats/{chat['id']}/messages",
+            headers=alice_headers,
+            json={"body": "Still visible for Bob"},
+        )
+        personal_clear = client.delete(
+            f"/api/chats/{chat['id']}/messages", headers=alice_headers
+        )
+        assert personal_clear.status_code == 204
+        assert client.get(
+            f"/api/chats/{chat['id']}/messages", headers=alice_headers
+        ).json() == []
+        assert len(client.get(
+            f"/api/chats/{chat['id']}/messages", headers=bob_headers
+        ).json()) == 1
+
+        shared_message = client.post(
+            f"/api/chats/{chat['id']}/messages",
+            headers=alice_headers,
+            json={"body": "Remove this for everyone"},
+        ).json()
+        deleted_for_all = client.delete(
+            f"/api/chats/{chat['id']}/messages/{shared_message['id']}?for_all=true",
+            headers=alice_headers,
+        )
+        assert deleted_for_all.status_code == 204
+        bob_history = client.get(
+            f"/api/chats/{chat['id']}/messages", headers=bob_headers
+        ).json()
+        assert any(
+            item["id"] == shared_message["id"] and item["deleted_for_all"]
+            for item in bob_history
+        )
+
+        client.post(
+            f"/api/chats/{chat['id']}/messages",
+            headers=alice_headers,
+            json={"body": "Clear for both"},
+        )
+        attachment = client.post(
+            f"/api/chats/{chat['id']}/attachments",
+            headers=alice_headers,
+            files={"file": ("voice.webm", b"audio data", "audio/webm")},
+        )
+        assert attachment.status_code == 201
+        stored_attachment = Path(main.UPLOAD_DIR) / attachment.json()["attachment_url"].rsplit("/", 1)[-1]
+        shared_clear = client.delete(
+            f"/api/chats/{chat['id']}/messages?for_all=true",
+            headers=alice_headers,
+        )
+        assert shared_clear.status_code == 204
+        assert not stored_attachment.exists()
+        for headers in (alice_headers, bob_headers):
+            history = client.get(
+                f"/api/chats/{chat['id']}/messages", headers=headers
+            )
+            assert history.status_code == 200
+            assert history.json() == []

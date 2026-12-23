@@ -82,6 +82,21 @@ class Message(Base):
     sender: Mapped[User] = relationship()
 
 
+class MessageHiddenForUser(Base):
+    __tablename__ = "message_hidden_for_users"
+    __table_args__ = (
+        UniqueConstraint("message_id", "user_id", name="uq_message_hidden_for_user"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    message_id: Mapped[int] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+
+
 class MessageReaction(Base):
     __tablename__ = "message_reactions"
     __table_args__ = (

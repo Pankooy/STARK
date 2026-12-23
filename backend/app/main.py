@@ -22,12 +22,21 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import Integer, func, select, text
+from sqlalchemy import Integer, delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
 from .database import SessionLocal, engine, get_db
-from .models import Base, Chat, ChatMember, ChatType, Message, MessageReaction, User
+from .models import (
+    Base,
+    Chat,
+    ChatMember,
+    ChatType,
+    Message,
+    MessageHiddenForUser,
+    MessageReaction,
+    User,
+)
 from .schemas import (
     ChatCreateRequest,
     ChatResponse,
@@ -120,6 +129,18 @@ app.add_middleware(
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "./uploads")).resolve()
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
+
+
+def remove_uploaded_file(url: str | None) -> None:
+    if not url or not url.startswith("/uploads/"):
+        return
+    file_path = (UPLOAD_DIR / Path(url).name).resolve()
+    if file_path.parent != UPLOAD_DIR:
+        return
+    try:
+        file_path.unlink()
+    except FileNotFoundError:
+        pass
 
 
 async def get_bearer_user(
@@ -547,6 +568,14 @@ async def list_messages(
         select(Message, User.display_name)
         .join(User, User.id == Message.sender_id)
         .where(Message.chat_id == chat_id)
+        .where(
+            ~select(MessageHiddenForUser.id)
+            .where(
+                MessageHiddenForUser.message_id == Message.id,
+                MessageHiddenForUser.user_id == current.id,
+            )
+            .exists()
+        )
     )
     if before_id is not None:
         query = query.where(Message.id < before_id)
@@ -824,25 +853,129 @@ async def edit_message(
 async def delete_message(
     chat_id: int,
     message_id: int,
+    for_all: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
     current: User = Depends(get_bearer_user),
 ):
+    member = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id, ChatMember.user_id == current.id
+        )
+    )
+    if member is None:
+        raise HTTPException(status_code=403, detail="Not a member of this chat")
     message = await db.scalar(
         select(Message).where(Message.id == message_id, Message.chat_id == chat_id)
     )
     if message is None:
         raise HTTPException(status_code=404, detail="Message not found")
-    if message.sender_id != current.id:
-        raise HTTPException(
-            status_code=403, detail="Only the author can delete this message"
+    if for_all:
+        if message.sender_id != current.id:
+            raise HTTPException(
+                status_code=403, detail="Only the author can delete this message for everyone"
+            )
+        attachment_url = message.attachment_url
+        message.deleted_for_all = True
+        message.body = "Сообщение удалено"
+        message.attachment_url = None
+        message.attachment_name = None
+        message.attachment_type = None
+        message.attachment_size = None
+        await db.execute(
+            delete(MessageReaction).where(MessageReaction.message_id == message_id)
         )
-    message.deleted_for_all = True
-    message.body = "Сообщение удалено"
-    await db.commit()
-    await realtime.broadcast(
-        chat_id,
-        {"type": "message_delete", "message_id": message.id, "body": message.body},
+        await db.commit()
+        remove_uploaded_file(attachment_url)
+        await realtime.broadcast(
+            chat_id,
+            {
+                "type": "message_delete",
+                "message_id": message.id,
+                "body": message.body,
+            },
+        )
+    else:
+        hidden = await db.scalar(
+            select(MessageHiddenForUser).where(
+                MessageHiddenForUser.message_id == message_id,
+                MessageHiddenForUser.user_id == current.id,
+            )
+        )
+        if hidden is None:
+            db.add(
+                MessageHiddenForUser(message_id=message_id, user_id=current.id)
+            )
+            await db.commit()
+        await realtime.broadcast(
+            chat_id,
+            {
+                "type": "message_hide",
+                "message_id": message_id,
+                "user_id": current.id,
+            },
+        )
+    return Response(status_code=204)
+
+
+@app.delete("/api/chats/{chat_id}/messages", status_code=204)
+async def clear_chat_messages(
+    chat_id: int,
+    for_all: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_bearer_user),
+):
+    member = await db.scalar(
+        select(ChatMember).where(
+            ChatMember.chat_id == chat_id, ChatMember.user_id == current.id
+        )
     )
+    if member is None:
+        raise HTTPException(status_code=403, detail="Not a member of this chat")
+
+    if for_all:
+        message_ids = select(Message.id).where(Message.chat_id == chat_id)
+        attachment_urls = list(
+            await db.scalars(
+                select(Message.attachment_url).where(Message.chat_id == chat_id)
+            )
+        )
+        await db.execute(
+            delete(MessageReaction).where(MessageReaction.message_id.in_(message_ids))
+        )
+        await db.execute(
+            delete(MessageHiddenForUser).where(
+                MessageHiddenForUser.message_id.in_(message_ids)
+            )
+        )
+        await db.execute(delete(Message).where(Message.chat_id == chat_id))
+        await db.execute(
+            update(ChatMember).where(ChatMember.chat_id == chat_id).values(draft=None)
+        )
+        await db.commit()
+        for attachment_url in attachment_urls:
+            remove_uploaded_file(attachment_url)
+        await realtime.broadcast(chat_id, {"type": "chat_clear"})
+    else:
+        message_ids = list(
+            await db.scalars(select(Message.id).where(Message.chat_id == chat_id))
+        )
+        hidden_ids = await db.scalars(
+            select(MessageHiddenForUser.message_id).where(
+                MessageHiddenForUser.user_id == current.id,
+                MessageHiddenForUser.message_id.in_(message_ids),
+            )
+        )
+        already_hidden = set(hidden_ids)
+        db.add_all(
+            MessageHiddenForUser(message_id=message_id, user_id=current.id)
+            for message_id in message_ids
+            if message_id not in already_hidden
+        )
+        member.draft = None
+        await db.commit()
+        await realtime.broadcast(
+            chat_id, {"type": "chat_clear_for_user", "user_id": current.id}
+        )
     return Response(status_code=204)
 
 
@@ -922,7 +1055,16 @@ async def search_messages(
     rows = await db.execute(
         select(Message, User.display_name)
         .join(User, User.id == Message.sender_id)
-        .where(Message.chat_id == chat_id, Message.body.ilike(f"%{q}%"))
+        .where(
+            Message.chat_id == chat_id,
+            Message.body.ilike(f"%{q}%"),
+            ~select(MessageHiddenForUser.id)
+            .where(
+                MessageHiddenForUser.message_id == Message.id,
+                MessageHiddenForUser.user_id == current.id,
+            )
+            .exists(),
+        )
         .order_by(Message.created_at.desc())
         .limit(limit)
     )
@@ -965,7 +1107,7 @@ async def upload_attachment(
     )
     if member is None:
         raise HTTPException(status_code=403, detail="Not a member of this chat")
-    content_type = file.content_type or "application/octet-stream"
+    content_type = (file.content_type or "application/octet-stream").split(";", 1)[0]
     if content_type not in {
         "image/jpeg",
         "image/png",

@@ -1680,3 +1680,273 @@ select:focus-visible {
   margin-bottom: 5px;
   padding: 6px 9px;
 }
+
+.message:focus-within .message-actions {
+  display: flex;
+}
+
+.message-actions .message-action-icon {
+  min-width: 32px;
+  min-height: 32px;
+  width: 32px;
+  height: 32px;
+  transition: transform 140ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+
+.message-actions .message-action-icon:hover,
+.composer-tool-button:hover,
+.voice-send-button:hover,
+.voice-cancel-button:hover {
+  transform: translateY(-1px);
+}
+
+.delete-menu {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 5px);
+  right: 0;
+  display: grid;
+  min-width: 150px;
+  gap: 3px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #171c26;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+.delete-menu button {
+  min-height: 36px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+  padding: 7px 9px;
+}
+
+.delete-menu button:hover {
+  background: var(--glass);
+}
+
+.composer-emoji-wrap,
+.voice-controls {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.attach-compact-label,
+.send-compact,
+.composer-cancel-compact {
+  display: none;
+}
+
+.composer-tool-button,
+.voice-send-button,
+.voice-cancel-button {
+  display: grid;
+  min-width: 36px;
+  min-height: 36px;
+  place-items: center;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--glass);
+  color: inherit;
+  font-size: 18px;
+  transition: transform 140ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+
+.composer-tool-button:disabled,
+.voice-send-button:disabled,
+.voice-cancel-button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.composer-emoji-picker {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 9px);
+  left: 0;
+  display: grid;
+  grid-template-columns: repeat(6, 38px);
+  gap: 3px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #171c26;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  animation: composer-pop 140ms ease-out both;
+}
+
+.composer-emoji-picker button {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font-size: 21px;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+.composer-emoji-picker button:hover {
+  transform: scale(1.12);
+  background: var(--glass);
+}
+
+.voice-record-button {
+  color: var(--foreground);
+}
+
+.voice-controls.is-recording {
+  gap: 5px;
+}
+
+.recording-timer {
+  color: #ff7373;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.recording-timer::first-letter {
+  animation: recording-pulse 1s ease-in-out infinite alternate;
+}
+
+.voice-send-button {
+  min-width: 48px;
+  color: var(--foreground);
+  font-size: 12px;
+}
+
+.voice-cancel-button {
+  min-width: 32px;
+  min-height: 32px;
+  color: #ffaaaa;
+  font-size: 20px;
+}
+
+.clear-chat-button {
+  color: #ffaaaa;
+}
+
+.clear-chat-options {
+  display: grid;
+  gap: 10px;
+  padding: 18px 20px;
+}
+
+.clear-chat-options button {
+  display: grid;
+  gap: 5px;
+  min-height: 64px;
+  padding: 12px 14px;
+  text-align: left;
+}
+
+.clear-chat-options button strong {
+  color: var(--foreground);
+  font-size: 14px;
+}
+
+.clear-chat-options button span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.clear-chat-options .danger-action {
+  border-color: rgba(255, 110, 110, 0.35);
+  background: rgba(190, 48, 48, 0.12);
+}
+
+.clear-chat-options .danger-action strong {
+  color: #ffaaaa;
+}
+
+.clear-chat-options button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+@keyframes composer-pop {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes recording-pulse {
+  to { opacity: 0.45; }
+}
+
+@media (max-width: 760px) {
+  .message-actions {
+    display: flex;
+  }
+
+  .composer .composer-tool-button,
+  .composer .voice-send-button {
+    min-width: 34px;
+    min-height: 40px;
+  }
+
+  .composer-input-label {
+    min-width: 48px;
+  }
+
+  .composer .attach-button {
+    display: grid;
+    width: 36px;
+    min-width: 36px;
+    flex: 0 0 36px;
+    place-items: center;
+    padding: 4px;
+  }
+
+  .attach-label,
+  .send-label,
+  .composer-cancel-label {
+    display: none;
+  }
+
+  .attach-compact-label,
+  .send-compact,
+  .composer-cancel-compact {
+    display: inline;
+  }
+
+  .composer .send,
+  .composer .composer-cancel {
+    width: 38px;
+    min-width: 38px;
+    flex: 0 0 38px;
+    padding: 4px;
+  }
+
+  .composer .send {
+    font-size: 19px;
+  }
+
+  .composer .composer-cancel {
+    font-size: 22px;
+  }
+
+  .composer-emoji-picker {
+    grid-template-columns: repeat(6, 36px);
+  }
+
+  .composer-emoji-picker button {
+    width: 36px;
+    height: 36px;
+  }
+
+  .recording-timer {
+    font-size: 10px;
+  }
+}

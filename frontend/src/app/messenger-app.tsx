@@ -52,6 +52,9 @@ type Message = {
   attachment_type?: string | null;
   attachment_size?: number | null;
 };
+type MessageOverride =
+  | { type: "hidden" }
+  | { type: "deleted"; body: string };
 type MessageReaction = { emoji: string; count: number; reacted: boolean };
 type AppSettings = {
   theme: "dark" | "light";
@@ -78,6 +81,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   messagePreview: true,
 };
 const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
+const COMPOSER_EMOJIS = ["😀", "😄", "😂", "😊", "😍", "🥳", "😭", "😎", "🤔", "🙏", "👍", "👎", "❤️", "🔥", "🎉", "✨", "💯", "🤝"];
 let cachedSettings: AppSettings | null = null;
 
 class ApiError extends Error {
@@ -179,6 +183,12 @@ export default function MessengerApp() {
   const [activeChat, setActiveChat] = useState<Chat | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [reactionMenuFor, setReactionMenuFor] = useState<number | null>(null);
+  const [deleteMenuFor, setDeleteMenuFor] = useState<number | null>(null);
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [clearChatOpen, setClearChatOpen] = useState(false);
+  const [clearingChat, setClearingChat] = useState(false);
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [draft, setDraft] = useState("");
   const [chatFilter, setChatFilter] = useState("");
   const [showArchived, setShowArchived] = useState(false);
@@ -221,6 +231,8 @@ export default function MessengerApp() {
   const callSocketRef = useRef<WebSocket | null>(null);
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
   const activeChatRef = useRef<Chat | null>(null);
+  const messageGenerationRef = useRef(0);
+  const messageOverridesRef = useRef(new Map<number, MessageOverride>());
   const activeCallRef = useRef<ActiveCall | null>(null);
   const callPhaseRef = useRef(callPhase);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
@@ -230,6 +242,12 @@ export default function MessengerApp() {
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const discardRecordingRef = useRef(false);
+  const recordingStartedAtRef = useRef(0);
   const groupDialogRef = useRef<HTMLElement | null>(null);
   const settingsRef = useRef(appSettings);
   const notificationAvailable = hydrated
@@ -240,8 +258,12 @@ export default function MessengerApp() {
   const authHeaders = useCallback(() => ({
     Authorization: `Bearer ${token}`,
   }), [token]);
+  const activeChatId = activeChat?.id;
 
   const selectChat = useCallback((chat: Chat | null) => {
+    if (activeChatRef.current?.id !== chat?.id && mediaRecorderRef.current) {
+      finishVoiceRecording(true);
+    }
     activeChatRef.current = chat;
     setActiveChat(chat);
     setDraft(chat
@@ -253,6 +275,9 @@ export default function MessengerApp() {
     setMemberSearchResults([]);
     setMemberSearch("");
     setMemberError("");
+    setReactionMenuFor(null);
+    setDeleteMenuFor(null);
+    setEmojiPickerOpen(false);
   }, []);
 
   const updateSettings = useCallback((updates: Partial<AppSettings>) => {
@@ -271,6 +296,20 @@ export default function MessengerApp() {
     settingsRef.current = appSettings;
     callPhaseRef.current = callPhase;
   }, [appSettings, callPhase]);
+
+  useEffect(() => {
+    if (!recordingVoice) return;
+    const timer = window.setInterval(() => {
+      setRecordingSeconds(Math.floor((Date.now() - recordingStartedAtRef.current) / 1000));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [recordingVoice]);
+
+  useEffect(() => () => {
+    discardRecordingRef.current = true;
+    if (mediaRecorderRef.current?.state === "recording") mediaRecorderRef.current.stop();
+    recordingStreamRef.current?.getTracks().forEach(track => track.stop());
+  }, []);
 
   useEffect(() => {
     const chatId = activeChat?.id;
@@ -586,7 +625,7 @@ export default function MessengerApp() {
   }, [loadChats, token]);
 
   useEffect(() => {
-    if (!token || !activeChat) {
+    if (!token || !activeChatId) {
       socketRef.current?.close();
       socketRef.current = null;
       return;
@@ -594,17 +633,35 @@ export default function MessengerApp() {
 
     let active = true;
     const controller = new AbortController();
-    fetch(`${API}/api/chats/${activeChat.id}/messages`, {
+    const messageGeneration = messageGenerationRef.current;
+    fetch(`${API}/api/chats/${activeChatId}/messages`, {
       headers: authHeaders(),
       signal: controller.signal,
     }).then(async response => {
       if (!response.ok) throw await responseError(response);
       return response.json() as Promise<Message[]>;
     }).then(items => {
-      if (active) {
-        setMessages(current => items.reduce(
+      if (active && messageGeneration === messageGenerationRef.current) {
+        const visibleItems = items.flatMap(message => {
+          const override = messageOverridesRef.current.get(message.id);
+          if (override?.type === "hidden") return [];
+          if (override?.type === "deleted") {
+            return [{
+              ...message,
+              body: override.body,
+              deleted_for_all: true,
+              attachment_url: null,
+              attachment_name: null,
+              attachment_type: null,
+              attachment_size: null,
+              reactions: [],
+            }];
+          }
+          return [message];
+        });
+        setMessages(current => visibleItems.reduce(
           (loaded, message) => upsertMessage(loaded, message),
-          current.filter(message => message.chat_id === activeChat.id),
+          current.filter(message => message.chat_id === activeChatId),
         ));
       }
     }).catch(error => {
@@ -618,7 +675,7 @@ export default function MessengerApp() {
     });
 
     socketRef.current?.close();
-    const websocketUrl = new URL(`${API.replace(/^http/, "ws")}/api/ws/chats/${activeChat.id}`);
+    const websocketUrl = new URL(`${API.replace(/^http/, "ws")}/api/ws/chats/${activeChatId}`);
     websocketUrl.searchParams.set("token", token);
     const socket = new WebSocket(websocketUrl);
     socketRef.current = socket;
@@ -636,9 +693,37 @@ export default function MessengerApp() {
             ? { ...message, ...(payload.message as Message) }
             : message));
         } else if (payload.type === "message_delete") {
+          messageOverridesRef.current.set(payload.message_id as number, {
+            type: "deleted",
+            body: payload.body as string,
+          });
           setMessages(current => current.map(message => message.id === payload.message_id
-            ? { ...message, body: payload.body as string, deleted_for_all: true }
+            ? {
+                ...message,
+                body: payload.body as string,
+                deleted_for_all: true,
+                attachment_url: null,
+                attachment_name: null,
+                attachment_type: null,
+                attachment_size: null,
+                reactions: [],
+              }
             : message));
+        } else if (payload.type === "message_hide" && payload.user_id === me?.id) {
+          messageOverridesRef.current.set(payload.message_id as number, { type: "hidden" });
+          setMessages(current => current.filter(message => message.id !== payload.message_id));
+        } else if (payload.type === "chat_clear") {
+          messageGenerationRef.current += 1;
+          setMessages(current => current.filter(message => message.chat_id !== activeChatId));
+          setMessageSearch("");
+          setMessageSearchResults([]);
+          clearStoredChatDraft(activeChatId);
+        } else if (payload.type === "chat_clear_for_user" && payload.user_id === me?.id) {
+          messageGenerationRef.current += 1;
+          setMessages(current => current.filter(message => message.chat_id !== activeChatId));
+          setMessageSearch("");
+          setMessageSearchResults([]);
+          clearStoredChatDraft(activeChatId);
         } else if (payload.type === "message_pin") {
           setMessages(current => current.map(message => message.id === payload.message_id
             ? { ...message, pinned: Boolean(payload.pinned) }
@@ -648,14 +733,18 @@ export default function MessengerApp() {
         setPageError("Получено некорректное событие чата");
       }
     };
-    socket.onerror = () => setPageError("Соединение с чатом потеряно. Проверьте подключение.");
+    socket.onerror = () => {
+      if (active && socketRef.current === socket) {
+        setPageError("Соединение с чатом потеряно. Проверьте подключение.");
+      }
+    };
 
     return () => {
       active = false;
       controller.abort();
       socket.close();
     };
-  }, [activeChat, authHeaders, token]);
+  }, [activeChatId, authHeaders, me?.id, token]);
 
   useEffect(() => {
     if (pathname !== "/contacts" || !token || contactQuery.trim().length < 2) {
@@ -1007,19 +1096,82 @@ export default function MessengerApp() {
     }
   }
 
-  async function deleteMessage(messageId: number) {
+  async function deleteMessage(messageId: number, forAll: boolean) {
     if (!activeChat || !token) return;
     try {
       const response = await fetch(
-        `${API}/api/chats/${activeChat.id}/messages/${messageId}`,
+        `${API}/api/chats/${activeChat.id}/messages/${messageId}?for_all=${forAll}`,
         { method: "DELETE", headers: authHeaders() },
       );
       if (!response.ok) throw await responseError(response);
-      setMessages(current => current.map(message => message.id === messageId
-        ? { ...message, body: "Сообщение удалено", deleted_for_all: true }
-        : message));
+      if (forAll) {
+        messageOverridesRef.current.set(messageId, {
+          type: "deleted",
+          body: "Сообщение удалено",
+        });
+        setMessages(current => current.map(message => message.id === messageId
+          ? {
+              ...message,
+              body: "Сообщение удалено",
+              deleted_for_all: true,
+              attachment_url: null,
+              attachment_name: null,
+              attachment_type: null,
+              attachment_size: null,
+              reactions: [],
+            }
+          : message));
+      } else {
+        messageOverridesRef.current.set(messageId, { type: "hidden" });
+        setMessages(current => current.filter(message => message.id !== messageId));
+      }
+      setDeleteMenuFor(null);
     } catch (error) {
       setPageError(error instanceof Error ? error.message : "Не удалось удалить сообщение");
+    }
+  }
+
+  async function clearChat(forAll: boolean) {
+    if (!activeChat || !token || clearingChat) return;
+    setClearingChat(true);
+    try {
+      const response = await fetch(
+        `${API}/api/chats/${activeChat.id}/messages?for_all=${forAll}`,
+        { method: "DELETE", headers: authHeaders() },
+      );
+      if (!response.ok) throw await responseError(response);
+      const chatId = activeChat.id;
+      messageGenerationRef.current += 1;
+      if (!forAll) {
+        setMessages(current => {
+          current.filter(message => message.chat_id === chatId).forEach(message => {
+            messageOverridesRef.current.set(message.id, { type: "hidden" });
+          });
+          return current.filter(message => message.chat_id !== chatId);
+        });
+      } else {
+        setMessages(current => current.filter(message => message.chat_id !== chatId));
+      }
+      setMessageSearch("");
+      setMessageSearchResults([]);
+      clearStoredChatDraft(chatId);
+      setClearChatOpen(false);
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Не удалось очистить чат");
+    } finally {
+      setClearingChat(false);
+    }
+  }
+
+  function clearStoredChatDraft(chatId: number) {
+    localStorage.removeItem(`stark_draft_${chatId}`);
+    setChats(current => current.map(chat => chat.id === chatId ? { ...chat, draft: null } : chat));
+    const current = activeChatRef.current;
+    if (current?.id === chatId) {
+      const updated = { ...current, draft: null };
+      activeChatRef.current = updated;
+      setActiveChat(updated);
+      setDraft("");
     }
   }
 
@@ -1040,13 +1192,13 @@ export default function MessengerApp() {
     }
   }
 
-  async function uploadAttachment(file: File) {
-    if (!activeChat || !token || uploading) return;
+  async function uploadAttachment(file: File, chatId = activeChat?.id) {
+    if (!chatId || !token || uploading) return;
     setUploading(true);
     try {
       const form = new FormData();
       form.append("file", file);
-      const response = await fetch(`${API}/api/chats/${activeChat.id}/attachments`, {
+      const response = await fetch(`${API}/api/chats/${chatId}/attachments`, {
         method: "POST",
         headers: authHeaders(),
         body: form,
@@ -1060,6 +1212,87 @@ export default function MessengerApp() {
       setUploading(false);
       if (attachmentInputRef.current) attachmentInputRef.current.value = "";
     }
+  }
+
+  async function startVoiceRecording() {
+    if (!activeChat || !token || recordingVoice || uploading) return;
+    const chatId = activeChat.id;
+    if (!window.isSecureContext) {
+      setPageError("Для записи голосовых сообщений откройте STARK через localhost или HTTPS.");
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setPageError("Этот браузер не поддерживает запись голосовых сообщений.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"]
+        .find(type => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      recordingStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      recordingChunksRef.current = [];
+      discardRecordingRef.current = false;
+      recordingStartedAtRef.current = Date.now();
+      recorder.ondataavailable = event => {
+        if (event.data.size > 0) recordingChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        const chunks = recordingChunksRef.current;
+        const audioType = recorder.mimeType || mimeType || "audio/webm";
+        recordingChunksRef.current = [];
+        mediaRecorderRef.current = null;
+        recordingStreamRef.current?.getTracks().forEach(track => track.stop());
+        recordingStreamRef.current = null;
+        setRecordingVoice(false);
+        setRecordingSeconds(0);
+        if (discardRecordingRef.current) {
+          discardRecordingRef.current = false;
+          return;
+        }
+        if (!chunks.length) {
+          setPageError("Не удалось записать голосовое сообщение.");
+          return;
+        }
+        void uploadAttachment(
+          new File(chunks, `voice-${Date.now()}.webm`, { type: audioType }),
+          chatId,
+        );
+      };
+      recorder.start();
+      setRecordingSeconds(0);
+      setRecordingVoice(true);
+    } catch (error) {
+      recordingStreamRef.current?.getTracks().forEach(track => track.stop());
+      recordingStreamRef.current = null;
+      setPageError(error instanceof DOMException && error.name === "NotAllowedError"
+        ? "Разрешите доступ к микрофону в настройках браузера."
+        : error instanceof Error ? error.message : "Не удалось начать запись.");
+    }
+  }
+
+  function finishVoiceRecording(discard = false) {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state !== "recording") return;
+    discardRecordingRef.current = discard;
+    recorder.stop();
+  }
+
+  function insertComposerEmoji(emoji: string) {
+    const textarea = textareaRef.current;
+    const start = textarea?.selectionStart ?? draft.length;
+    const end = textarea?.selectionEnd ?? draft.length;
+    const nextDraft = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`;
+    setDraft(nextDraft);
+    if (activeChat && editingMessageId === null) {
+      localStorage.setItem(`stark_draft_${activeChat.id}`, nextDraft);
+    }
+    setEmojiPickerOpen(false);
+    window.requestAnimationFrame(() => {
+      textarea?.focus();
+      textarea?.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
   }
 
   async function searchMessageHistory(query: string) {
@@ -1507,10 +1740,19 @@ export default function MessengerApp() {
                       <button className="message-action-icon" type="button" onClick={() => { setEditingMessageId(message.id); setDraft(message.body); setReplyTo(null); }} aria-label="Изменить" title="Изменить">
                         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m15 5 4 4" /><path d="M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z" /></svg>
                       </button>
-                      <button className="message-action-icon message-delete" type="button" onClick={() => void deleteMessage(message.id)} aria-label="Удалить" title="Удалить">
+                      <button className="message-action-icon message-delete" type="button" onClick={() => setDeleteMenuFor(deleteMenuFor === message.id ? null : message.id)} aria-label="Удалить сообщение" title="Удалить сообщение">
                         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="m19 6-1 14H6L5 6" /><path d="M10 11v5M14 11v5" /></svg>
                       </button>
                     </>}
+                    {message.sender_id !== me?.id && (
+                      <button className="message-action-icon message-delete" type="button" onClick={() => setDeleteMenuFor(deleteMenuFor === message.id ? null : message.id)} aria-label="Удалить сообщение у меня" title="Удалить у меня">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="m19 6-1 14H6L5 6" /><path d="M10 11v5M14 11v5" /></svg>
+                      </button>
+                    )}
+                    {deleteMenuFor === message.id && <div className="delete-menu" role="group" aria-label="Выберите, где удалить сообщение">
+                      <button type="button" onClick={() => void deleteMessage(message.id, false)}>Удалить у меня</button>
+                      {message.sender_id === me?.id && <button type="button" onClick={() => void deleteMessage(message.id, true)}>Удалить у всех</button>}
+                    </div>}
                     {canManageGroup && activeChat.chat_type === "group" && (
                       <button onClick={() => void toggleMessagePin(message)}>
                         {message.pinned ? "Открепить" : "Закрепить"}
@@ -1532,20 +1774,44 @@ export default function MessengerApp() {
                 <button type="button" onClick={() => setReplyTo(null)}>Отменить ответ</button>
               </div>}
               <form className="composer" onSubmit={sendMessage}>
-              {editingMessageId !== null && <button className="composer-cancel" type="button" onClick={() => { setEditingMessageId(null); setDraft(""); }}>Отменить изменение</button>}
+              {editingMessageId !== null && <button className="composer-cancel" type="button" onClick={() => { setEditingMessageId(null); setDraft(""); }} aria-label="Отменить изменение" title="Отменить изменение">
+                <span className="composer-cancel-label">Отменить изменение</span>
+                <span className="composer-cancel-compact" aria-hidden="true">×</span>
+              </button>}
               <input ref={attachmentInputRef} className="attachment-input" type="file" accept="image/*,video/*,audio/*,.pdf,.txt,.doc,.docx,.zip" onChange={event => {
                 const file = event.target.files?.[0];
                 if (file) void uploadAttachment(file);
               }} aria-label="Выбрать файл" />
-              <button className="button-secondary attach-button" type="button" onClick={() => attachmentInputRef.current?.click()} disabled={uploading}>{uploading ? "Загрузка…" : "Добавить файл"}</button>
+              <button className="button-secondary attach-button" type="button" onClick={() => attachmentInputRef.current?.click()} disabled={uploading || recordingVoice} aria-label="Добавить файл" title="Добавить файл">
+                <span className="attach-label">{uploading ? "Загрузка…" : "Добавить файл"}</span>
+                <span className="attach-compact-label" aria-hidden="true">{uploading ? "…" : "📎"}</span>
+              </button>
+              {editingMessageId === null && <div className="composer-emoji-wrap">
+                <button className="composer-tool-button" type="button" onClick={() => setEmojiPickerOpen(open => !open)} aria-label="Добавить эмодзи" aria-expanded={emojiPickerOpen} title="Эмодзи">😊</button>
+                {emojiPickerOpen && <div className="composer-emoji-picker" role="group" aria-label="Выбрать эмодзи">
+                  {COMPOSER_EMOJIS.map(emoji => <button key={emoji} type="button" onClick={() => insertComposerEmoji(emoji)} aria-label={`Вставить ${emoji}`}>{emoji}</button>)}
+                </div>}
+              </div>}
+              {editingMessageId === null && <div className={`voice-controls ${recordingVoice ? "is-recording" : ""}`}>
+                {recordingVoice ? <>
+                  <span className="recording-timer" role="timer" aria-label={`Запись ${recordingSeconds} секунд`}>● {String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:{String(recordingSeconds % 60).padStart(2, "0")}</span>
+                  <button className="voice-send-button" type="button" onClick={() => finishVoiceRecording()} aria-label="Остановить и отправить голосовое сообщение">Готово</button>
+                  <button className="voice-cancel-button" type="button" onClick={() => finishVoiceRecording(true)} aria-label="Отменить запись">×</button>
+                </> : <button className="composer-tool-button voice-record-button" type="button" onClick={() => void startVoiceRecording()} disabled={uploading} aria-label="Записать голосовое сообщение" title="Голосовое сообщение">
+                  {uploading ? "…" : "🎙"}
+                </button>}
+              </div>}
               <label className="composer-input-label">
                 <span className="visually-hidden">{editingMessageId !== null ? "Изменить сообщение" : "Текст сообщения"}</span>
-                <textarea value={draft} onChange={event => {
+                <textarea ref={textareaRef} value={draft} onChange={event => {
                   setDraft(event.target.value);
                     if (activeChat && editingMessageId === null) localStorage.setItem(`stark_draft_${activeChat.id}`, event.target.value);
                 }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && appSettings.enterToSend) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder={editingMessageId !== null ? "Изменить сообщение" : "Напишите сообщение…"} maxLength={10000} rows={1} />
               </label>
-              <button className="button-primary send" type="submit" disabled={!draft.trim() || sending}>{sending ? "Отправка…" : editingMessageId !== null ? "Сохранить" : "Отправить"}</button>
+              <button className="button-primary send" type="submit" disabled={!draft.trim() || sending || recordingVoice} aria-label={sending ? "Отправка…" : editingMessageId !== null ? "Сохранить изменение" : "Отправить"}>
+                <span className="send-label">{sending ? "Отправка…" : editingMessageId !== null ? "Сохранить" : "Отправить"}</span>
+                <span className="send-compact" aria-hidden="true">{sending ? "…" : editingMessageId !== null ? "✓" : "➤"}</span>
+              </button>
               </form>
               <p className="composer-hint">Enter — отправить · Shift + Enter — новая строка · Черновик сохраняется на этом устройстве</p>
             </div>
@@ -1585,6 +1851,9 @@ export default function MessengerApp() {
                 </button>
                 <button className="button-secondary" onClick={() => void updateChatState({ archived: !activeChat.archived })}>
                   {activeChat.archived ? "Вернуть из архива" : "Архивировать чат"}
+                </button>
+                <button className="button-secondary clear-chat-button" onClick={() => setClearChatOpen(true)}>
+                  Очистить историю
                 </button>
               </div>
             </section>
@@ -1687,6 +1956,49 @@ export default function MessengerApp() {
             <button className="button-primary" type="submit" form="create-group-form" disabled={creatingGroup || !groupTitle.trim() || groupMembersToAdd.length === 0}>
               {creatingGroup ? "Создаём группу…" : "Создать группу"}
             </button>
+          </footer>
+        </motion.section>
+      </motion.div>}
+    </AnimatePresence>
+    <AnimatePresence>
+      {clearChatOpen && activeChat && <motion.div
+        className="modal-backdrop"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        onClick={() => { if (!clearingChat) setClearChatOpen(false); }}
+      >
+        <motion.section
+          className="group-dialog clear-chat-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-chat-title"
+          aria-describedby="clear-chat-description"
+          initial={{ opacity: 0, y: 18, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 10, scale: 0.99 }}
+          transition={{ duration: 0.18, ease: "easeOut" }}
+          onClick={event => event.stopPropagation()}
+        >
+          <header className="group-dialog-header">
+            <div>
+              <h2 id="clear-chat-title">Очистить чат?</h2>
+              <p id="clear-chat-description">Выберите, у кого исчезнет история переписки с «{activeChat.title}».</p>
+            </div>
+            <button className="button-secondary" type="button" onClick={() => setClearChatOpen(false)} disabled={clearingChat}>Закрыть</button>
+          </header>
+          <div className="clear-chat-options">
+            <button className="button-secondary" type="button" onClick={() => void clearChat(false)} disabled={clearingChat}>
+              <strong>Только у меня</strong>
+              <span>История останется у собеседника.</span>
+            </button>
+            <button className="button-secondary danger-action" type="button" onClick={() => void clearChat(true)} disabled={clearingChat}>
+              <strong>{clearingChat ? "Очищаем…" : "У всех участников"}</strong>
+              <span>История чата будет удалена для всех без возможности восстановления.</span>
+            </button>
+          </div>
+          <footer className="group-dialog-footer">
+            <button className="button-secondary" type="button" onClick={() => setClearChatOpen(false)} disabled={clearingChat}>Отмена</button>
           </footer>
         </motion.section>
       </motion.div>}
