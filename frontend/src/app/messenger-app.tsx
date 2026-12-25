@@ -183,6 +183,7 @@ export default function MessengerApp() {
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeChat, setActiveChat] = useState<Chat | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [newMessageIds, setNewMessageIds] = useState<Set<number>>(() => new Set());
   const [reactionMenuFor, setReactionMenuFor] = useState<number | null>(null);
   const [deleteMenuFor, setDeleteMenuFor] = useState<number | null>(null);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
@@ -244,6 +245,7 @@ export default function MessengerApp() {
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const recordingChunksRef = useRef<Blob[]>([]);
@@ -260,6 +262,22 @@ export default function MessengerApp() {
     Authorization: `Bearer ${token}`,
   }), [token]);
   const activeChatId = activeChat?.id;
+
+  const markNewMessage = useCallback((messageId: number) => {
+    setNewMessageIds(current => {
+      const next = new Set(current);
+      next.add(messageId);
+      return next;
+    });
+    window.setTimeout(() => {
+      setNewMessageIds(current => {
+        if (!current.has(messageId)) return current;
+        const next = new Set(current);
+        next.delete(messageId);
+        return next;
+      });
+    }, 360);
+  }, []);
 
   const selectChat = useCallback((chat: Chat | null) => {
     if (activeChatRef.current?.id !== chat?.id && mediaRecorderRef.current) {
@@ -691,7 +709,9 @@ export default function MessengerApp() {
       try {
         const payload = JSON.parse(event.data);
         if (payload.type === "message") {
-          setMessages(current => upsertMessage(current, payload.message as Message));
+          const incoming = payload.message as Message;
+          markNewMessage(incoming.id);
+          setMessages(current => upsertMessage(current, incoming));
         } else if (payload.type === "reaction") {
           setMessages(current => current.map(message => message.id === payload.message_id
             ? { ...message, reactions: payload.reactions as MessageReaction[] }
@@ -752,7 +772,7 @@ export default function MessengerApp() {
       controller.abort();
       socket.close();
     };
-  }, [activeChatId, authHeaders, me?.id, token]);
+  }, [activeChatId, authHeaders, markNewMessage, me?.id, token]);
 
   useEffect(() => {
     if (pathname !== "/contacts" || !token || contactQuery.trim().length < 2) {
@@ -1093,6 +1113,7 @@ export default function MessengerApp() {
       });
       if (!response.ok) throw await responseError(response);
       const message: Message = await response.json();
+      markNewMessage(message.id);
       setMessages(current => upsertMessage(current, message));
       setDraft("");
       localStorage.removeItem(`stark_draft_${activeChat.id}`);
@@ -1213,6 +1234,7 @@ export default function MessengerApp() {
       });
       if (!response.ok) throw await responseError(response);
       const message: Message = await response.json();
+      markNewMessage(message.id);
       setMessages(current => upsertMessage(current, message));
     } catch (error) {
       setPageError(error instanceof Error ? error.message : "Не удалось загрузить файл");
@@ -1535,6 +1557,17 @@ export default function MessengerApp() {
     if (remoteAudioRef.current) remoteAudioRef.current.srcObject = remoteStream;
   }, [remoteStream]);
 
+  useEffect(() => {
+    if (newMessageIds.size === 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      const container = messagesContainerRef.current;
+      if (container) {
+        container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [newMessageIds]);
+
   if (!hydrated) return <main className="startup"><Image className="brand" src="/stark-icon.png" alt="STARK" width={44} height={44} priority /></main>;
 
   if (!token) return (
@@ -1661,7 +1694,7 @@ export default function MessengerApp() {
       <section aria-label="Основная область STARK" className={`conversation ${isSettings || isProfile || (isContacts && !activeChat) || !activeChat ? "single-page" : ""} ${pageError ? "has-error" : ""}`}>
         {pageError && <div className="toast-error" role="alert"><span>{pageError}</span><button className="button-secondary" onClick={() => setPageError("")}>Закрыть</button></div>}
         {isSettings ? (
-          <div className="page-content">
+          <motion.div key={pathname} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, ease: "easeOut" }} className="page-content">
             <h1>Настройки</h1>
             <p>Управляйте отображением, отправкой сообщений и уведомлениями.</p>
             <div className="setting-row"><div><strong>Тема оформления</strong><span>Переключение между тёмной и светлой темой</span></div><button className="secondary-button" onClick={toggleTheme}>Переключить тему</button></div>
@@ -1671,9 +1704,9 @@ export default function MessengerApp() {
             <label className="setting-row"><div><strong>Показывать текст уведомлений</strong><span>Если отключить, уведомление не покажет содержание сообщения</span></div><input className="setting-toggle" type="checkbox" checked={appSettings.messagePreview} disabled={!appSettings.desktopNotifications} onChange={event => updateSettings({ messagePreview: event.target.checked })} /></label>
             {settingsError && <p className="error" role="alert">{settingsError}</p>}
             <div className="setting-row"><div><strong>Аккаунт</strong><span>{me?.email}</span></div><button className="secondary-button" onClick={logout}>Выйти</button></div>
-          </div>
+          </motion.div>
         ) : isProfile ? (
-          <div className="page-content profile-page">
+          <motion.div key={pathname} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, ease: "easeOut" }} className="page-content profile-page">
             <div className="avatar profile-avatar">{me?.display_name?.[0]?.toUpperCase() || "U"}</div>
             <h1>Профиль</h1>
             <p>Ваши данные аккаунта STARK</p>
@@ -1686,9 +1719,9 @@ export default function MessengerApp() {
               {profileSaved && <p className="success-message" role="status">Изменения сохранены</p>}
               <button className="primary" type="submit" disabled={savingProfile}>{savingProfile ? "Сохраняем…" : "Сохранить профиль"}</button>
             </form>
-          </div>
+          </motion.div>
         ) : isContacts && !activeChat ? (
-          <div className="empty-state"><Image className="brand" src="/stark-icon.png" alt="STARK" width={44} height={44} /><h2>Найдите собеседника</h2><p>Ищите пользователей по имени или username и начните личный диалог.</p></div>
+          <motion.div key={pathname} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, ease: "easeOut" }} className="empty-state"><Image className="brand" src="/stark-icon.png" alt="STARK" width={44} height={44} /><h2>Найдите собеседника</h2><p>Ищите пользователей по имени или username и начните личный диалог.</p></motion.div>
         ) : activeChat ? (
           <>
             <header className="conversation-head">
@@ -1704,7 +1737,7 @@ export default function MessengerApp() {
                 <button className="button-secondary details-toggle" onClick={() => setDetailsOpen(value => !value)} aria-expanded={detailsOpen}>Сведения</button>
               </div>
             </header>
-            <div className="messages" aria-live="polite">
+            <div ref={messagesContainerRef} className="messages" aria-live="polite">
               {messageSearch.trim().length >= 2 && <div className="message-search-results">
                 <strong>Результаты поиска: {messageSearchResults.length}</strong>
                 {messageSearchResults.slice(0, 8).map(result => (
@@ -1721,9 +1754,9 @@ export default function MessengerApp() {
                 ))}
               </div>}
               {currentMessages.map(message => (
-                <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} key={message.id}
+                <motion.div layout={false} key={message.id}
                   data-message-id={message.id}
-                  className={`message ${message.sender_id === me?.id ? "mine" : ""}`}>
+                  className={`message ${message.sender_id === me?.id ? "mine" : ""} ${newMessageIds.has(message.id) ? "is-new" : ""}`}>
                   {message.reply_to_id && <div className="reply-reference">
                     Ответ на: {currentMessages.find(item => item.id === message.reply_to_id)?.body || "Сообщение"}
                   </div>}
@@ -1825,7 +1858,7 @@ export default function MessengerApp() {
             </div>
           </>
         ) : (
-          <div className="empty-state"><Image className="brand" src="/stark-icon.png" alt="STARK" width={44} height={44} /><h2>Ваши разговоры — в STARK</h2><p>Выберите чат, найдите собеседника или создайте группу.</p>
+          <motion.div key={pathname} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, ease: "easeOut" }} className="empty-state"><Image className="brand" src="/stark-icon.png" alt="STARK" width={44} height={44} /><h2>Ваши разговоры — в STARK</h2><p>Выберите чат, найдите собеседника или создайте группу.</p>
             <div className="empty-state-actions">
               <button className="button-secondary mobile-empty-action" onClick={() => setMobileListOpen(true)}>Открыть список чатов</button>
               <Link className="primary-link" href="/contacts">Найти собеседника</Link>
@@ -1838,7 +1871,7 @@ export default function MessengerApp() {
                 setGroupCreatorOpen(true);
               }}>Создать группу</button>
             </div>
-          </div>
+          </motion.div>
         )}
       </section>
 
@@ -2011,8 +2044,24 @@ export default function MessengerApp() {
         </motion.section>
       </motion.div>}
     </AnimatePresence>
-    {callPhase !== "idle" && <div className="call-backdrop">
-      <section className="call-dialog" role="dialog" aria-modal="true" aria-label="Звонок STARK">
+    <AnimatePresence>
+    {callPhase !== "idle" && <motion.div
+      className="call-backdrop"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.18, ease: "easeOut" }}
+    >
+      <motion.section
+        className="call-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Звонок STARK"
+        initial={{ opacity: 0, y: 16, scale: 0.985 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 8, scale: 0.99 }}
+        transition={{ duration: 0.22, ease: "easeOut" }}
+      >
         <div className="call-dialog-head">
           <div><h2>{incomingCall ? "Входящий звонок" : activeCall?.peerName || "Звонок"}</h2><p>{callPhase === "incoming" ? (incomingCall?.mode === "video" ? "Видеозвонок" : "Аудиозвонок") : callPhase === "calling" ? "Вызов…" : callPhase === "connecting" ? "Подключение…" : "Соединение установлено"}</p></div>
           {callPhase !== "incoming" && <button className="button-secondary" onClick={rejectOrEndCall}>Завершить звонок</button>}
@@ -2033,8 +2082,9 @@ export default function MessengerApp() {
             <button className="call-decline" onClick={rejectOrEndCall}>Завершить</button>
           </>}
         </div>
-      </section>
-    </div>}
+      </motion.section>
+    </motion.div>}
+    </AnimatePresence>
     {callError && callPhase === "idle" && <div className="toast-error call-toast" role="alert"><span>{callError}</span><button className="button-secondary" onClick={() => setCallError("")}>Закрыть</button></div>}
     </>
   );
