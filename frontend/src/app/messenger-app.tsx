@@ -2,6 +2,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
+import JumpToLatest from "./jump-to-latest";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -1810,6 +1811,7 @@ export default function MessengerApp() {
               {currentMessages.length === 0 && <div className="empty-chat">Начните разговор — отправьте первое сообщение.</div>}
             </div>
             <div className="composer-area">
+              <JumpToLatest key={activeChat?.id} targetRef={messagesContainerRef} />
               {replyTo && <div className="reply-compose">
                 <div><strong>Ответ {replyTo.sender_name}</strong><span>{replyTo.body}</span></div>
                 <button type="button" onClick={() => setReplyTo(null)}>Отменить ответ</button>
@@ -1847,7 +1849,7 @@ export default function MessengerApp() {
                 <textarea ref={textareaRef} value={draft} onChange={event => {
                   setDraft(event.target.value);
                     if (activeChat && editingMessageId === null) localStorage.setItem(`stark_draft_${activeChat.id}`, event.target.value);
-                }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && appSettings.enterToSend) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder={editingMessageId !== null ? "Изменить сообщение" : "Напишите сообщение…"} maxLength={10000} rows={1} />
+                }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && appSettings.enterToSend) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder={editingMessageId !== null ? "Изменить сообщение" : "Напишите сообщение…"} maxLength={10000} rows={1} />
               </label>
               <button className="button-primary send" type="submit" disabled={!draft.trim() || sending || recordingVoice} aria-label={sending ? "Отправка…" : editingMessageId !== null ? "Сохранить изменение" : "Отправить"}>
                 <span className="send-label">{sending ? "Отправка…" : editingMessageId !== null ? "Сохранить" : "Отправить"}</span>
