@@ -1,3 +1,4 @@
+/* eslint-disable @next/next/no-img-element */
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
@@ -291,6 +292,13 @@ export default function MessengerApp() {
     document.documentElement.dataset.theme = appSettings.theme;
     document.documentElement.dataset.textSize = appSettings.textSize;
   }, [appSettings.theme, appSettings.textSize]);
+
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = "38px";
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 128)}px`;
+  }, [draft, editingMessageId]);
 
   useEffect(() => {
     settingsRef.current = appSettings;
