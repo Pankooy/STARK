@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import EmojiPicker, { EmojiStyle, SuggestionMode, Theme } from "emoji-picker-react";
-import ru from "emoji-picker-react/dist/data/emojis-ru";
+import ru from "emoji-picker-react/dist/data/emojis-ru.js";
 
 type Pick = (emoji: string) => void;
 

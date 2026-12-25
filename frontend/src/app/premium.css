@@ -25,7 +25,7 @@ button:active:not(:disabled){transform:scale(.97)}
 
 @media (max-width:760px){
   .composer textarea{font-size:16px}
-  .composer button{min-width:44px;min-height:44px}
+  .composer>button,.composer .composer-tool-button{min-width:44px;min-height:44px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
@@ -106,3 +106,23 @@ body{background:var(--bg)}
 .voice-wave input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
 .voice-wave:focus-within{outline:2px solid currentColor;border-radius:6px}
 .voice-time{font-size:11px;font-variant-numeric:tabular-nums}
+
+.composer{position:relative}
+.composer-emoji-wrap{position:static}
+.emoji-pop{position:absolute;bottom:calc(100% + 8px);left:0;z-index:40;animation:rise .25s var(--ease)}
+.emoji-backdrop{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;padding:12px;background:rgba(0,0,0,.4);animation:fade .2s}
+.emoji-backdrop>div{animation:rise .25s var(--ease)}
+@keyframes fade{from{opacity:0}}
+.composer:has(textarea:placeholder-shown) .send{display:none}
+.composer:has(textarea:not(:placeholder-shown)) .voice-controls:not(.is-recording){display:none}
+.composer .send,.composer .voice-controls{animation:pop .22s var(--ease)}
+@keyframes pop{from{opacity:0;transform:scale(.4) rotate(-25deg)}}
+.app-shell .chat-row{position:relative;isolation:isolate}
+.app-shell .chat-row.active{background:transparent;box-shadow:none}
+.chat-pill{position:absolute;inset:0;z-index:-1;border-radius:var(--radius-md);background:var(--accent-soft)}
+.message .reaction-chip{border:0;border-radius:99px;padding:4px 10px;background:var(--accent-soft);color:inherit}
+.message .reaction-chip.reacted{background:var(--accent);color:#fff}
+.message.mine .reaction-chip{background:rgba(255,255,255,.18)}
+.message.mine .reaction-chip.reacted{background:#fff;color:var(--mine)}
+.reaction-menu button{transition:transform .16s var(--ease)}
+.reaction-menu button:hover{transform:scale(1.25)}

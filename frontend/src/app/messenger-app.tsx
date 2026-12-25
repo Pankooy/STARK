@@ -4,6 +4,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { Icon, dayLabel } from "./ui";
 import { Fragment } from "react";
+import dynamic from "next/dynamic";
 import VoiceMessage from "./voice-message";
 import JumpToLatest from "./jump-to-latest";
 import Image from "next/image";
@@ -86,7 +87,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   messagePreview: true,
 };
 const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
-const COMPOSER_EMOJIS = ["😀", "😄", "😂", "😊", "😍", "🥳", "😭", "😎", "🤔", "🙏", "👍", "👎", "❤️", "🔥", "🎉", "✨", "💯", "🤝"];
 let cachedSettings: AppSettings | null = null;
 
 class ApiError extends Error {
@@ -172,6 +172,10 @@ async function responseError(response: Response) {
   }
   return new ApiError(response.status, `Ошибка сервера (${response.status})`);
 }
+
+const EmojiPanel = dynamic(() => import("./emoji-panel"), { ssr: false });
+const ReactionMore = dynamic(() => import("./emoji-panel").then(m => m.ReactionMore), { ssr: false });
+const POP = { type: "spring", stiffness: 520, damping: 30 } as const;
 
 export default function MessengerApp() {
   const hydrated = useSyncExternalStore(subscribeHydration, () => true, () => false);
@@ -655,6 +659,11 @@ export default function MessengerApp() {
     }, 6000);
     return () => window.clearInterval(timer);
   }, [loadChats, token]);
+
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    messagesContainerRef.current?.animate([{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: "cubic-bezier(.22,1,.36,1)" });
+  }, [activeChatId]);
 
   useEffect(() => {
     if (!token || !activeChatId) {
@@ -1691,12 +1700,13 @@ export default function MessengerApp() {
             <label className="search"><svg className="search-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="10.8" cy="10.8" r="6.3" /><path d="m16 16 4.2 4.2" /></svg><input type="search" value={chatFilter} onChange={event => setChatFilter(event.target.value)} placeholder="Название чата" aria-label="Поиск по чатам" /></label>
             <AnimatePresence>
               {visibleChats.map(chat => (
-                <motion.button layout initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} key={chat.id}
+                <motion.button layout="position" initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} key={chat.id}
                   className={`chat-row ${activeChat?.id === chat.id ? "active" : ""}`}
                   aria-pressed={activeChat?.id === chat.id}
                   style={{ "--hue": (Number(chat.id) * 67) % 360 } as object}
                   onClick={() => { selectChat(chat); setMobileListOpen(false); setDetailsOpen(false); }}>
-                  <div className="avatar">{chat.title[0]?.toUpperCase() || "S"}</div>
+                  {activeChat?.id === chat.id && <motion.span layoutId="chat-active" className="chat-pill" transition={POP} />}
+                <div className="avatar">{chat.title[0]?.toUpperCase() || "S"}</div>
                   <div className="chat-meta"><strong>{chat.title}</strong><span>{chat.chat_type === "direct" ? "Личный чат" : "Групповой чат"}</span></div>
                   {chat.pinned && <span className="chat-state-label">Закреплён</span>}
                 </motion.button>
@@ -1769,9 +1779,12 @@ export default function MessengerApp() {
                   </button>
                 ))}
               </div>}
+              <AnimatePresence initial={false} key={activeChatId}>
               {currentMessages.map((message, index) => (<Fragment key={message.id}>
                 {dayLabel(message.created_at) !== dayLabel(currentMessages[index - 1]?.created_at) && <div className="day-divider">{dayLabel(message.created_at)}</div>}
                 <motion.div layout={false} key={message.id}
+                  exit={{ opacity: 0, scale: 0.9, height: 0, paddingTop: 0, paddingBottom: 0, marginTop: -7, overflow: "hidden" }}
+                  onContextMenu={event => { if (message.deleted_for_all || window.getSelection()?.toString() || (event.target as HTMLElement).closest("a")) return; event.preventDefault(); setReactionMenuFor(message.id); }}
                   data-message-id={message.id}
                   className={`message ${message.sender_id === me?.id ? "mine" : ""} ${newMessageIds.has(message.id) ? "is-new" : ""}`}>
                   {message.reply_to_id && <div className="reply-reference">
@@ -1816,12 +1829,13 @@ export default function MessengerApp() {
                     )}
                   </div>}
                   <div className="message-reactions">
-                    {message.reactions.map(reaction => <button key={reaction.emoji} className={`reaction-chip ${reaction.reacted ? "reacted" : ""}`} onClick={() => void toggleReaction(message, reaction.emoji)} aria-label={`Поставить ${reaction.emoji}, сейчас ${reaction.count} реакций`}>{reaction.emoji} {reaction.count}</button>)}
+                    <AnimatePresence initial={false}>{message.reactions.map(reaction => <motion.button layout initial={{ scale: 0, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0, opacity: 0 }} whileTap={{ scale: 0.85 }} transition={POP} key={reaction.emoji} className={`reaction-chip ${reaction.reacted ? "reacted" : ""}`} onClick={() => void toggleReaction(message, reaction.emoji)} aria-label={`Поставить ${reaction.emoji}, сейчас ${reaction.count} реакций`}>{reaction.emoji} {reaction.count}</motion.button>)}</AnimatePresence>
                     <button className="reaction-add" onClick={() => setReactionMenuFor(reactionMenuFor === message.id ? null : message.id)} aria-expanded={reactionMenuFor === message.id}>Добавить реакцию</button>
-                    {reactionMenuFor === message.id && <div className="reaction-menu">{REACTION_EMOJIS.map(emoji => <button key={emoji} onClick={() => { void toggleReaction(message, emoji); setReactionMenuFor(null); }} aria-label={`Поставить реакцию ${emoji}`}>{emoji}</button>)}</div>}
+                    {reactionMenuFor === message.id && <div className="reaction-menu">{REACTION_EMOJIS.map(emoji => <button key={emoji} onClick={() => { void toggleReaction(message, emoji); setReactionMenuFor(null); }} aria-label={`Поставить реакцию ${emoji}`}>{emoji}</button>)}<ReactionMore onPick={emoji => { void toggleReaction(message, emoji); setReactionMenuFor(null); }} /></div>}
                   </div>
                 </motion.div></Fragment>
               ))}
+              </AnimatePresence>
               {currentMessages.length === 0 && <div className="empty-chat">Начните разговор — отправьте первое сообщение.</div>}
             </div>
             <div className="composer-area">
@@ -1845,9 +1859,7 @@ export default function MessengerApp() {
               </button>
               {editingMessageId === null && <div className="composer-emoji-wrap">
                 <button className="composer-tool-button" type="button" onClick={() => setEmojiPickerOpen(open => !open)} aria-label="Добавить эмодзи" aria-expanded={emojiPickerOpen} title="Эмодзи"><Icon name="smile" /></button>
-                {emojiPickerOpen && <div className="composer-emoji-picker" role="group" aria-label="Выбрать эмодзи">
-                  {COMPOSER_EMOJIS.map(emoji => <button key={emoji} type="button" onClick={() => insertComposerEmoji(emoji)} aria-label={`Вставить ${emoji}`}>{emoji}</button>)}
-                </div>}
+                {emojiPickerOpen && <div className="emoji-pop"><EmojiPanel onPick={insertComposerEmoji} /></div>}
               </div>}
               {editingMessageId === null && <div className={`voice-controls ${recordingVoice ? "is-recording" : ""}`}>
                 {recordingVoice ? <>
