@@ -2,6 +2,8 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
+import { Icon, dayLabel } from "./ui";
+import { Fragment } from "react";
 import JumpToLatest from "./jump-to-latest";
 import Image from "next/image";
 import Link from "next/link";
@@ -1680,6 +1682,7 @@ export default function MessengerApp() {
                 <motion.button layout initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} key={chat.id}
                   className={`chat-row ${activeChat?.id === chat.id ? "active" : ""}`}
                   aria-pressed={activeChat?.id === chat.id}
+                  style={{ "--hue": (Number(chat.id) * 67) % 360 } as object}
                   onClick={() => { selectChat(chat); setMobileListOpen(false); setDetailsOpen(false); }}>
                   <div className="avatar">{chat.title[0]?.toUpperCase() || "S"}</div>
                   <div className="chat-meta"><strong>{chat.title}</strong><span>{chat.chat_type === "direct" ? "Личный чат" : "Групповой чат"}</span></div>
@@ -1754,7 +1757,8 @@ export default function MessengerApp() {
                   </button>
                 ))}
               </div>}
-              {currentMessages.map(message => (
+              {currentMessages.map((message, index) => (<Fragment key={message.id}>
+                {dayLabel(message.created_at) !== dayLabel(currentMessages[index - 1]?.created_at) && <div className="day-divider">{dayLabel(message.created_at)}</div>}
                 <motion.div layout={false} key={message.id}
                   data-message-id={message.id}
                   className={`message ${message.sender_id === me?.id ? "mine" : ""} ${newMessageIds.has(message.id) ? "is-new" : ""}`}>
@@ -1806,7 +1810,7 @@ export default function MessengerApp() {
                     <button className="reaction-add" onClick={() => setReactionMenuFor(reactionMenuFor === message.id ? null : message.id)} aria-expanded={reactionMenuFor === message.id}>Добавить реакцию</button>
                     {reactionMenuFor === message.id && <div className="reaction-menu">{REACTION_EMOJIS.map(emoji => <button key={emoji} onClick={() => { void toggleReaction(message, emoji); setReactionMenuFor(null); }} aria-label={`Поставить реакцию ${emoji}`}>{emoji}</button>)}</div>}
                   </div>
-                </motion.div>
+                </motion.div></Fragment>
               ))}
               {currentMessages.length === 0 && <div className="empty-chat">Начните разговор — отправьте первое сообщение.</div>}
             </div>
@@ -1827,10 +1831,10 @@ export default function MessengerApp() {
               }} aria-label="Выбрать файл" />
               <button className="button-secondary attach-button" type="button" onClick={() => attachmentInputRef.current?.click()} disabled={uploading || recordingVoice} aria-label="Добавить файл" title="Добавить файл">
                 <span className="attach-label">{uploading ? "Загрузка…" : "Добавить файл"}</span>
-                <span className="attach-compact-label" aria-hidden="true">{uploading ? "…" : "📎"}</span>
+                <span className="attach-compact-label" aria-hidden="true">{uploading ? "…" : <Icon name="clip" />}</span>
               </button>
               {editingMessageId === null && <div className="composer-emoji-wrap">
-                <button className="composer-tool-button" type="button" onClick={() => setEmojiPickerOpen(open => !open)} aria-label="Добавить эмодзи" aria-expanded={emojiPickerOpen} title="Эмодзи">😊</button>
+                <button className="composer-tool-button" type="button" onClick={() => setEmojiPickerOpen(open => !open)} aria-label="Добавить эмодзи" aria-expanded={emojiPickerOpen} title="Эмодзи"><Icon name="smile" /></button>
                 {emojiPickerOpen && <div className="composer-emoji-picker" role="group" aria-label="Выбрать эмодзи">
                   {COMPOSER_EMOJIS.map(emoji => <button key={emoji} type="button" onClick={() => insertComposerEmoji(emoji)} aria-label={`Вставить ${emoji}`}>{emoji}</button>)}
                 </div>}
@@ -1841,7 +1845,7 @@ export default function MessengerApp() {
                   <button className="voice-send-button" type="button" onClick={() => finishVoiceRecording()} aria-label="Остановить и отправить голосовое сообщение">Готово</button>
                   <button className="voice-cancel-button" type="button" onClick={() => finishVoiceRecording(true)} aria-label="Отменить запись">×</button>
                 </> : <button className="composer-tool-button voice-record-button" type="button" onClick={() => void startVoiceRecording()} disabled={uploading} aria-label="Записать голосовое сообщение" title="Голосовое сообщение">
-                  {uploading ? "…" : "🎙"}
+                  {uploading ? "…" : <Icon name="mic" />}
                 </button>}
               </div>}
               <label className="composer-input-label">
@@ -1853,7 +1857,7 @@ export default function MessengerApp() {
               </label>
               <button className="button-primary send" type="submit" disabled={!draft.trim() || sending || recordingVoice} aria-label={sending ? "Отправка…" : editingMessageId !== null ? "Сохранить изменение" : "Отправить"}>
                 <span className="send-label">{sending ? "Отправка…" : editingMessageId !== null ? "Сохранить" : "Отправить"}</span>
-                <span className="send-compact" aria-hidden="true">{sending ? "…" : editingMessageId !== null ? "✓" : "➤"}</span>
+                <span className="send-compact" aria-hidden="true">{sending ? "…" : editingMessageId !== null ? "✓" : <Icon name="send" />}</span>
               </button>
               </form>
               <p className="composer-hint">Enter — отправить · Shift + Enter — новая строка · Черновик сохраняется на этом устройстве</p>
