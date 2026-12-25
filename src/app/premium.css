@@ -1,0 +1,30 @@
+/* STARK design tokens: graphite + ion blue */
+:root{--bg:#0b0d12;--surface:#12151c;--surface-raised:#1a1e27;--accent:#8fb2ff;--accent-strong:#bcd0ff;--accent-soft:rgba(143,178,255,.14);--mine:#284377;--radius-sm:8px;--radius-md:12px;--radius-lg:16px;--ease:cubic-bezier(.22,1,.36,1);--dur-fast:120ms;--dur-normal:220ms}
+:root[data-theme="light"]{--bg:#eef1f6;--surface:#fff;--surface-raised:#f7f8fb;--accent:#2d5bc4;--accent-strong:#1e469f;--accent-soft:rgba(45,91,196,.1);--mine:#2d5bc4}
+
+button,a,.chat-row{transition:background-color var(--dur-fast),border-color var(--dur-fast),opacity var(--dur-fast),transform var(--dur-fast) var(--ease)}
+button:active:not(:disabled){transform:scale(.97)}
+.chat-row:hover{transform:none;border-color:transparent}
+.chat-row.active{background:var(--accent-soft);border-color:transparent;box-shadow:inset 3px 0 var(--accent)}
+
+.message,:root[data-theme="light"] .message{box-shadow:none}
+.message.mine,:root[data-theme="light"] .message.mine{background:var(--mine);border-color:transparent;color:#fff}
+.message.is-new{animation:message-in var(--dur-normal) var(--ease) both;transform-origin:bottom left}
+.message.mine.is-new{transform-origin:bottom right}
+@keyframes message-in{from{opacity:0;transform:translateY(8px) scale(.98)}}
+
+.composer{border-radius:var(--radius-lg);background:var(--surface-raised)}
+.composer:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.composer textarea:focus-visible{outline:none}
+.composer-emoji-picker,.reply-compose{animation:rise var(--dur-normal) var(--ease)}
+.toast-error{border-radius:var(--radius-md);animation:rise var(--dur-normal) var(--ease)}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}}
+
+.composer-area{position:relative}
+.jump-latest{position:absolute;z-index:5;right:20px;bottom:calc(100% + 10px);width:44px;height:44px;border-radius:50%;border:1px solid var(--line-strong);background:var(--surface-raised);box-shadow:var(--shadow);animation:rise var(--dur-normal) var(--ease)}
+
+@media (max-width:760px){
+  .composer textarea{font-size:16px}
+  .composer button{min-width:44px;min-height:44px}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
