@@ -4,6 +4,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { Icon, dayLabel } from "./ui";
 import { Fragment } from "react";
+import VoiceMessage from "./voice-message";
 import JumpToLatest from "./jump-to-latest";
 import Image from "next/image";
 import Link from "next/link";
@@ -118,7 +119,7 @@ function setStoredToken(token: string | null) {
 }
 
 function upsertMessage(current: Message[], incoming: Message) {
-  if (current.some(message => message.id === incoming.id)) return current;
+  if (current.some(message => message.id === incoming.id)) return current.map(m => m.id === incoming.id ? { ...m, ...incoming, reactions: incoming.reactions || m.reactions } : m);
   return [...current, { ...incoming, reactions: incoming.reactions || [] }].sort((a, b) => a.id - b.id);
 }
 
@@ -248,6 +249,8 @@ export default function MessengerApp() {
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [socketEpoch, setSocketEpoch] = useState(0);
+  const retryRef = useRef(0);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordingStreamRef = useRef<MediaStream | null>(null);
@@ -708,6 +711,13 @@ export default function MessengerApp() {
     websocketUrl.searchParams.set("token", token);
     const socket = new WebSocket(websocketUrl);
     socketRef.current = socket;
+    let retryTimer = 0;
+    socket.onopen = () => { retryRef.current = 0; };
+    socket.onclose = event => {
+      if (!active || event.code === 1008) return;
+      const delay = Math.min(30000, 1000 * 2 ** retryRef.current++);
+      retryTimer = window.setTimeout(() => setSocketEpoch(n => n + 1), delay);
+    };
     socket.onmessage = event => {
       try {
         const payload = JSON.parse(event.data);
@@ -772,10 +782,11 @@ export default function MessengerApp() {
 
     return () => {
       active = false;
+      window.clearTimeout(retryTimer);
       controller.abort();
       socket.close();
     };
-  }, [activeChatId, authHeaders, markNewMessage, me?.id, token]);
+  }, [activeChatId, authHeaders, markNewMessage, me?.id, token, socketEpoch]);
 
   useEffect(() => {
     if (pathname !== "/contacts" || !token || contactQuery.trim().length < 2) {
@@ -1564,7 +1575,8 @@ export default function MessengerApp() {
     if (newMessageIds.size === 0) return;
     const frame = window.requestAnimationFrame(() => {
       const container = messagesContainerRef.current;
-      if (container) {
+      const last = container?.lastElementChild as HTMLElement | null | undefined;
+      if (container && (last?.classList.contains("mine") || container.scrollHeight - container.scrollTop - container.clientHeight - (last?.offsetHeight ?? 0) < 160)) {
         container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
       }
     });
@@ -1766,16 +1778,14 @@ export default function MessengerApp() {
                     Ответ на: {currentMessages.find(item => item.id === message.reply_to_id)?.body || "Сообщение"}
                   </div>}
                   {message.pinned && <span className="message-status">Закреплённое сообщение</span>}
-                  {message.attachment_url && <a className="attachment-link" href={`${API}${message.attachment_url}`} target="_blank" rel="noreferrer">
+                  {message.attachment_url && (message.attachment_type?.startsWith("audio/") ? <VoiceMessage src={`${API}${message.attachment_url}`} /> : <a className="attachment-link" href={`${API}${message.attachment_url}`} target="_blank" rel="noreferrer">
                     {message.attachment_type?.startsWith("image/")
                       ? <img src={`${API}${message.attachment_url}`} alt={message.attachment_name || "Изображение"} />
                       : message.attachment_type?.startsWith("video/")
                         ? <video src={`${API}${message.attachment_url}`} controls aria-label={`Видео: ${message.attachment_name || "вложение"}`} />
-                        : message.attachment_type?.startsWith("audio/")
-                          ? <audio src={`${API}${message.attachment_url}`} controls aria-label={`Аудио: ${message.attachment_name || "вложение"}`} />
                           : `Скачать ${message.attachment_name || "файл"}`}
-                  </a>}
-                  <span>{message.body}</span>
+                  </a>)}
+                  {!(message.attachment_type?.startsWith("audio/") && (message.body === message.attachment_name || /голосовое сообщение/i.test(message.body))) && <span>{message.body}</span>}
                   {message.edited && <small className="edited-label">изменено</small>}
                   <small>{new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>
                   {!message.deleted_for_all && <div className="message-actions" aria-label="Действия с сообщением">

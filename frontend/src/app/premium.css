@@ -94,3 +94,15 @@ body{background:var(--bg)}
   .message.mine .message-actions{left:auto;right:8px}
   .message:is(:hover,:focus-within) .message-actions{opacity:1;pointer-events:auto;transform:none}
 }
+
+.voice{display:flex;align-items:center;gap:8px;width:min(320px,62vw)}
+.voice button{border:0;border-radius:99px;background:color-mix(in srgb,currentColor 16%,transparent);color:inherit}
+.voice .voice-play{flex:none;width:44px;height:44px}
+.voice .voice-rate{min-width:36px;height:28px;font-size:11px}
+.voice-wave{position:relative;flex:1;height:32px;display:flex;align-items:center;gap:2px}
+.voice-wave i{flex:1;border-radius:2px;background:currentColor;opacity:.35;transition:height var(--dur-normal) var(--ease),opacity var(--dur-fast)}
+.voice-wave i.heard{opacity:1}
+.voice.is-playing i.heard{animation:blink .7s ease-in-out infinite alternate}
+.voice-wave input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+.voice-wave:focus-within{outline:2px solid currentColor;border-radius:6px}
+.voice-time{font-size:11px;font-variant-numeric:tabular-nums}
