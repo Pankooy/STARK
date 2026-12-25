@@ -1,5 +1,7 @@
 from datetime import datetime
 
+import unicodedata
+from pydantic import field_validator
 from pydantic import BaseModel, EmailStr, Field
 
 
@@ -93,7 +95,15 @@ class ChatStateUpdateRequest(BaseModel):
 
 
 class MessageReactionRequest(BaseModel):
-    emoji: str = Field(pattern=r"^(👍|❤️|😂|😮|😢|🔥)$")
+    emoji: str = Field(min_length=1, max_length=8)
+
+    @field_validator("emoji")
+    @classmethod
+    def only_emoji(cls, value: str) -> str:
+        kinds = [unicodedata.category(c) for c in value]
+        if "So" not in kinds or any(k not in {"So", "Sk", "Mn", "Me", "Cf"} for k in kinds):
+            raise ValueError("Expected an emoji")
+        return value
 
 
 class MessageReactionSummary(BaseModel):
